@@ -51,15 +51,14 @@ from reconcile import build_reconciliation_raw, export_reconciled, run_stage_c
 
 session_summary_gui.show_session_summary = session_summary_gui.headless_decision(finished=True)
 
-# sub-001 run 1 from the lab's local test data (see testdata.py). The run-7
-# fixture test_input/sub-001_* was retired on 2026-09-26 (HLU); the
-# copy in test_input/run8/ is used when it's absent. Since 2026-10-03 that
-# copy is run 10's (physioProcess 1d74b15): sub-001 r1 lost CareTaker pulse
-# samples, so its ppg/ppg_peaks changed from run 8/9's vectors (835251095b25...
-# / 8b89cd443bb8...) to the run-10 vectors below, confirmed independently by
-# the physioProcess maintainer (physioprocess-column-sha256-v1).
+# sub-001 run 1 from the lab's local test data (see testdata.py): the copy in
+# test_input/run8/ (the folder name is historical). Since 2026-12-24 it is the
+# file from the sdi rewrite HLU accepted that day (physioProcess b4df9a9). Its
+# ppg vector below is the physioProcess maintainer's, sent before this test
+# was run on the new file (physioprocess-column-sha256-v1; see
+# test_provenance.py). Before the rewrite (1d74b15): 4ec43a9a88a6...2a893.
 SUB001 = testdata.path("sub-001_ses-run1_task-sdi_physio.tsv.gz")
-SUB001_PPG_SHA = "4ec43a9a88a65503cc0da8f9115ec6788815f480667a9feacfcffef08ff2a893"
+SUB001_PPG_SHA = "e911c7658fac3eefb9f747ba1fd51e13652aa0158f66e36b4ba211bf1c03654c"
 QUIET = contextlib.redirect_stdout
 
 
@@ -496,9 +495,9 @@ def test_checkpoint2_fixes():
         notes = machine_qc_notes({"sbp": {"segments": [[700000, 742000]]}}, ["sbp"], 742091, 1000, {"sbp": "SBP"})
         assert any("stops 0.09 s before the end" in n for n in notes), notes
         if os.path.exists(SUB001):
-            # SUB001 is the run-7 fixture (715c747): no per-sample mask. A
-            # run-8 copy has the mask and so no note (run-8 copies belong in
-            # test_input/run8/, not over this file).
+            # Either kind of sidecar is accepted: one with no per-sample mask
+            # (the run-7 fixture, 715c747) gets the note; one with the mask
+            # (run 8 onwards) gets none.
             sub001_sidecar = sidecar_of(SUB001)
             _spans, ppg_note = ppg_invalid_spans(sub001_sidecar, 742091)
             has_mask = "SegmentsByReason" in sub001_sidecar["MachineQC"]["Channels"]["ppg"]
@@ -1208,7 +1207,7 @@ def test_guide_rows_2026_09_27():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-    # Real run-8/9 files: sub-001 r1's dead belt hides the RSP guide; sub-085 r1's live belt shows it.
+    # Real files (test_input/run8/): sub-001 r1's dead belt hides the RSP guide; sub-085 r1's live belt shows it.
     for name, expected in (("sub-001_ses-run1", ["eda", "event"]), ("sub-085_ses-run1", ["eda", "rsp", "event"])):
         tsv = testdata.path(f"{name}_task-sdi_physio.tsv.gz")
         if os.path.exists(tsv):

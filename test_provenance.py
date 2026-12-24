@@ -4,11 +4,14 @@ Tests provenance.py's per-channel content hash against the byte-exact
 definition shared with physioProcess (request R7; reference script
 physioProcess/phase_c_20260925/physioprocess_column-hash-reference_20260926.py):
 
-  - known answers: sub-001 run 1's ppg and ppg_peaks hash to the maintainer's
-    published test vectors (run 10, 1d74b15: 4ec43a9a88a6...2a893,
-    1f0579c29e51...43263, confirmed by the maintainer from both the bids tree
-    and this copy on 2026-10-03; runs 8/9 were 835251095b25...9030f,
-    8b89cd443bb8...0f44c). Needs the lab's real test data (testdata.py);
+  - known answers: sub-001 run 1's ecg, ppg and ppg_peaks hash to the
+    physioProcess maintainer's test vectors for the file from the sdi rewrite
+    HLU accepted on 2026-12-24 (b4df9a9: 1619b8ff0d30...14334,
+    e911c7658fac...3654c, 1f0579c29e51...43263, computed by the maintainer's
+    reference script on its own copy and sent before this test was run on
+    the new file; before the rewrite, 1d74b15: ecg 9ac73527262d...4504e,
+    ppg 4ec43a9a88a6...2a893, ppg_peaks the same). Needs the lab's real test
+    data (testdata.py);
   - known answers without real data: a synthetic file whose five columns
     hash to the values physioProcess's own reference script printed for the
     same bytes (2026-10-31), covering mixed CRLF/LF, empty fields, "1.0" vs
@@ -33,17 +36,23 @@ import tempfile
 import testdata
 from provenance import channel_provenance, column_sha256, provenance_mismatch
 
-# The run-7 fixture test_input/sub-001_* was retired on 2026-09-26 (HLU); the
-# copy in test_input/run8/ is used when it's absent. Since 2026-10-03 that
-# copy is run 10's (physioProcess 1d74b15): sub-001 r1 lost CareTaker pulse
-# samples, so its ppg/ppg_peaks changed from run 8/9's vectors (835251095b25...
-# / 8b89cd443bb8...) to the run-10 vectors below, confirmed independently by
-# the physioProcess maintainer (physioprocess-column-sha256-v1).
+# The copy of sub-001 run 1 in test_input/run8/ (the folder name is
+# historical). Since 2026-12-24 it is the file from the sdi rewrite HLU
+# accepted that day (physioProcess b4df9a9, new ECG comb settings). The
+# vectors below are the physioProcess maintainer's, computed by its reference
+# script on its own copy and sent before this test was run on the new file
+# (physioprocess-column-sha256-v1). ecg is fixed too because the rewrite
+# changed ecg in every run, so an older copy can't pass; the pipeline commit
+# is fixed so a new data file next to an old sidecar can't pass either.
+# Before the rewrite (1d74b15, from 2026-10-03): ecg 9ac73527262d...4504e,
+# ppg 4ec43a9a88a6...2a893, ppg_peaks unchanged.
 SUB001 = testdata.path("sub-001_ses-run1_task-sdi_physio.tsv.gz")
 SUB001_VECTORS = {
-    "ppg": "4ec43a9a88a65503cc0da8f9115ec6788815f480667a9feacfcffef08ff2a893",
+    "ecg": "1619b8ff0d30ca907be2a011a1ab2b191496f67a87c0547ecb9bc2856d414334",
+    "ppg": "e911c7658fac3eefb9f747ba1fd51e13652aa0158f66e36b4ba211bf1c03654c",
     "ppg_peaks": "1f0579c29e5108cd524f171446dc7eca95859f00e7f6c8e11ecb246dfb443263",
 }
+SUB001_PIPELINE_COMMIT = "b4df9a9db2388e5825c111590104392ea978f14e"
 
 # A synthetic physio file (no header; 2 CRLF and 3 LF line endings) and the
 # hashes physioProcess's reference script printed for exactly these bytes:
@@ -75,18 +84,21 @@ def main():
     if os.path.exists(SUB001):
         with open(SUB001.replace("_physio.tsv.gz", "_physio.json"), encoding="utf-8-sig") as f:
             sidecar = json.load(f)
-        hashes = column_sha256(SUB001, sidecar["Columns"], wanted=["ppg", "ppg_peaks"])
-        assert hashes["ppg"].startswith("4ec43a9a88a6") and hashes["ppg"].endswith("2a893"), hashes
+        assert sidecar["Provenance"]["PipelineCommit"] == SUB001_PIPELINE_COMMIT, (
+            "the copy in test_input/run8/ isn't from the 2026-12-24 rewrite (see the comment above SUB001)",
+            sidecar["Provenance"]["PipelineCommit"])
+        hashes = column_sha256(SUB001, sidecar["Columns"], wanted=["ecg", "ppg", "ppg_peaks"])
+        assert hashes["ecg"].startswith("1619b8ff0d30") and hashes["ecg"].endswith("14334"), hashes
+        assert hashes["ppg"].startswith("e911c7658fac") and hashes["ppg"].endswith("3654c"), hashes
         assert hashes["ppg_peaks"].startswith("1f0579c29e51") and hashes["ppg_peaks"].endswith("43263"), hashes
         assert hashes == SUB001_VECTORS, hashes
         prov = channel_provenance(SUB001, sidecar, ["ppg"], 742091)
-        assert prov["ppg"] == {"number_of_samples": 742091, "pipeline_commit": sidecar["Provenance"]["PipelineCommit"],
+        assert prov["ppg"] == {"number_of_samples": 742091, "pipeline_commit": SUB001_PIPELINE_COMMIT,
                                "signal_sha256": SUB001_VECTORS["ppg"],
                                "signal_sha256_def": "physioprocess-column-sha256-v1"}, prov
-        print(f"   OK: ppg {hashes['ppg'][:12]}...{hashes['ppg'][-5:]}, "
-              f"ppg_peaks {hashes['ppg_peaks'][:12]}...{hashes['ppg_peaks'][-5:]}")
+        print("   OK: " + ", ".join(f"{c} {hashes[c][:12]}...{hashes[c][-5:]}" for c in ("ecg", "ppg", "ppg_peaks")))
     else:
-        testdata.skip("1. sub-001 run 1's published ppg and ppg_peaks hashes")
+        testdata.skip("1. sub-001 run 1's published ecg, ppg and ppg_peaks hashes")
 
     tmp = tempfile.mkdtemp()
     try:
