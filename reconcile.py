@@ -68,7 +68,8 @@ from annotation_io import (
     unique_onsets,
     write_json_atomic,
     companion_provenance,
-    drop_peaks_in_bad_stretches,
+    earlier_rule_entries,
+    split_peaks_by_bad_stretches,
     full_range_banner_lines,
     raw_row_banner_lines,
     raw_row_size_exclusions,
@@ -77,6 +78,7 @@ from annotation_io import (
 )
 from channel_config import COMPANION_CHANNELS, is_present, raw_rows_for, with_companions
 from channel_config import GUIDE_CHANNELS, REFERENCE_CHANNELS
+from channel_config import INSIDE_BAD_KEY, PEAKS_IN_BAD_TEXT, all_point_marks, companion_parents
 from physio_io import build_raw, clamp_display_rows, compute_scalings
 from session_summary_gui import edit_record
 from ppg_checks import ppg_check_lines, same_beat_lines
@@ -261,6 +263,13 @@ def agreement_statistics(outputs_a, outputs_b, channel_configs, sfreq, n_samples
                           anything).
     The per-reviewer percentages and per-second kappa were added in Phase 3;
     the earlier keys keep their meaning.
+
+    Point channels are compared on "indices": for ecg and ppg, the marks
+    outside each reviewer's OWN bad stretches, as before 2026-12-31. The marks
+    inside them ("indices_in_bad_stretches") are not counted: a reviewer may
+    not have been able to judge those, and counting them would raise
+    agreement with marks nobody checked. Both lists are in the reviewers'
+    files, so any other figure can be computed from them later.
     """
     stats = {}
     for ch_key, cfg in channel_configs.items():
@@ -353,7 +362,13 @@ def build_reconciliation_raw(df, channel_configs, sfreq, outputs_a, outputs_b, l
                              f"{out_b.get('mode')}) don't match its current mode ({cfg['annotation_mode']}).")
 
         if cfg["annotation_mode"] == "point":
-            agreed, only_a, only_b = match_points(out_a["indices"], out_b["indices"], tolerance_samples)
+            # Every mark each reviewer left, outside AND inside their own bad
+            # stretches, matched once (HLU, 2026-12-31: marks inside bad
+            # stretches are kept). Each beat then has one mark on screen,
+            # wherever it lies. Comparing the outside lists alone and adding
+            # the inside marks beside them would show a beat twice where one
+            # reviewer marked a stretch bad and the other didn't.
+            agreed, only_a, only_b = match_points(all_point_marks(out_a), all_point_marks(out_b), tolerance_samples)
             signal = df[ch_key].to_numpy(dtype=float) if ch_key in df.columns else None
             for idx_a, idx_b in agreed:
                 onsets.append(_agreed_point(idx_a, idx_b, signal) / sfreq)
@@ -519,8 +534,9 @@ def export_reconciled(raw, df, channel_configs, sfreq, label_a, label_b, snap_wi
         if ch_key in channel_outputs and cfg["annotation_mode"] == "segment":
             channel_outputs[ch_key]["bad_segments"] = sorted(channel_outputs[ch_key]["bad_segments"])
 
-    # Bad stretches never keep peaks, as in Step 2 (HLU, 2026-09-27).
-    drop_peaks_in_bad_stretches(channel_outputs)
+    # Marks inside the reconciler's final bad stretches are kept in a list of
+    # their own, as in Step 2 (HLU, 2026-12-31).
+    split_peaks_by_bad_stretches(channel_outputs)
     return channel_outputs
 
 
@@ -670,6 +686,15 @@ def run_stage_c(df, sfreq, channel_configs, out_dir, file_stem, source_file,
             raise SystemExit(f"Reviewer {who}'s PPG review has no record of the signal it was made on (it was "
                              f"saved before 2026-09-26, when PPG was on the old timing), so it can't be reconciled "
                              f"on this file. {who} needs to redo PPG in Step 2 first. Nothing has been changed.")
+    # An ECG or PPG review saved under the earlier rule, which removed the
+    # peak marks inside bad stretches, can't be reconciled: what it removed
+    # isn't in it (HLU, 2026-12-31: those reviews are set aside).
+    for who, out in ((label_a, outputs_a), (label_b, outputs_b)):
+        for parent in earlier_rule_entries(out, reviewed_keys):
+            label = channel_configs[parent]["label"]
+            raise SystemExit(f"Reviewer {who}'s {label} review was made with an earlier version of PEBBL, which left "
+                             f"out the peak marks inside bad stretches, so it can't be reconciled. {who} needs to "
+                             f"redo {label} in Step 2 first. Nothing has been changed.")
 
     full_channel_configs = combine_with_reference_channels(channel_configs, df, ppg_guide=ppg_guide, sidecar=sidecar,
                                                            ecg_ppg_guide=ecg_ppg_guide)
@@ -687,6 +712,13 @@ def run_stage_c(df, sfreq, channel_configs, out_dir, file_stem, source_file,
     agreement_text = format_agreement(agreement, label_a, label_b)
     if agreement_text:
         print(agreement_text)
+    # The two counts differ where a reviewer has marks inside their own bad
+    # stretches: the agreement figures keep their definition (the marks
+    # outside them), and the viewer shows every mark.
+    if any((out.get(parent) or {}).get(INSIDE_BAD_KEY) for parent in companion_parents()
+           for out in (outputs_a, outputs_b)):
+        print("NOTE: the agreement figures count the peak marks outside each reviewer's own bad stretches. The "
+              "counts below are of every mark shown, inside bad stretches too.")
 
     print("\n" + "=" * 70)
     print(f"Reconciling {label_a} vs {label_b} -- channels: {list(diff_summary.keys())}")
@@ -703,8 +735,8 @@ def run_stage_c(df, sfreq, channel_configs, out_dir, file_stem, source_file,
         print(f" - {line}")
     for comp_key, comp_cfg in COMPANION_CHANNELS.items():
         if comp_key in channel_configs:
-            print(f" - {comp_cfg['label']} (label '{comp_cfg['segment_label']}'): peaks inside the final bad stretches "
-                  f"are left out on save.")
+            print(f" - {comp_cfg['label']} (label '{comp_cfg['segment_label']}'): peak marks inside the final bad "
+                  f"stretches are saved too. {PEAKS_IN_BAD_TEXT}")
     if reference_channels_shown:
         print(f" - {', '.join(reference_channels_shown)}: read-only reference track(s), for context only.")
     print(" - Close the plot window when you're done. A summary will then let you save, discard this")
@@ -830,6 +862,7 @@ def run_stage_c(df, sfreq, channel_configs, out_dir, file_stem, source_file,
     same_as_saved = all(
         ch in previous_channels
         and previous_channels[ch].get("indices") == channel_outputs[ch].get("indices")
+        and previous_channels[ch].get(INSIDE_BAD_KEY) == channel_outputs[ch].get(INSIDE_BAD_KEY)
         and previous_channels[ch].get("bad_segments") == channel_outputs[ch].get("bad_segments")
         and sorted(previous_channels[ch].get("reconciled_from") or []) == sorted([label_a, label_b])
         and previous_channels[ch].get("reconciled_by") == reconciler

@@ -29,8 +29,9 @@ from provenance import channel_provenance, new_pipeline_ppg, provenance_mismatch
 from channel_config import (COMPANION_CHANNELS, FULL_RANGE_CHANNELS, FULL_RANGE_TEXT, GUIDE_CHANNELS,
                             GUIDE_CONTEXT_TEXT, GUIDE_COUNTER_LOSS_TEXT,
                             GUIDE_EXCEPTION_MAX_LISTED, GUIDE_EXCEPTION_REASONS, GUIDE_OPT_IN, GUIDE_PREMARK_REASONS,
-                            GUIDE_PREMARKED_TEXT, GUIDE_TEXTS, PPG_ADD_PEAK_TEXT, RAW_ROWS, REFERENCE_CHANNELS,
-                            check_review_alone, empty_channels, is_present, keeps_machine_stretches, machine_qc_source,
+                            GUIDE_PREMARKED_TEXT, GUIDE_TEXTS, INSIDE_BAD_KEY, PEAKS_IN_BAD_TEXT, PPG_ADD_PEAK_TEXT, RAW_ROWS,
+                            REFERENCE_CHANNELS, all_point_marks, check_review_alone, companion_parents,
+                            empty_channels, is_present, keeps_machine_stretches, machine_qc_source,
                             no_data_message, raw_rows_for, uses_machine_qc, with_companions)
 from physio_io import (
     apply_unit_labels,
@@ -168,26 +169,48 @@ def _inside(i, segments):
     return any(start <= i < end for start, end in segments)
 
 
-def drop_peaks_in_bad_stretches(channel_outputs):
+def split_peaks_by_bad_stretches(channel_outputs):
     """
-    Bad stretches never keep peaks (HLU, 2026-09-27): removes, in place, each
-    companion's parent peaks that fall inside its bad stretches (e.g. PPG
-    peaks inside "bad_ppg"), and returns {parent: [dropped indices]}. Used by
-    Step 2's and Step 3's exports, so the summary, the saved file and Phase D
-    all see the same result.
+    Marks inside bad stretches are kept, in a list of their own (HLU,
+    2026-12-31; until then they were removed: "bad stretches never keep
+    peaks", 2026-09-27). Splits, in place, each companion's parent marks (e.g.
+    PPG peaks against "bad_ppg") into "indices", the marks outside the bad
+    stretches, and INSIDE_BAD_KEY, the marks inside them, and returns
+    {parent: [the marks inside]} for the parents that have any. "indices"
+    keeps the meaning it had, so the checks at saving, practice scoring and
+    Step 3's agreement figures read what they read before; the two lists
+    together are every mark the reviewer left on screen. A parent always gets
+    the key, empty when nothing is inside (its absence marks an entry saved
+    under the earlier rule). Used by Step 2's and Step 3's exports, so the
+    summary and the saved file see the same result. Safe to call again: it
+    starts from both lists.
     """
-    dropped = {}
+    inside = {}
     for comp_key, comp_cfg in COMPANION_CHANNELS.items():
         parent = comp_cfg["companion_of"]
-        out, comp = channel_outputs.get(parent), channel_outputs.get(comp_key)
-        if not out or not comp or out.get("mode") != "point":
+        out = channel_outputs.get(parent)
+        if not out or out.get("mode") != "point":
             continue
-        segments = comp.get("bad_segments") or []
-        gone = [i for i in out["indices"] if _inside(i, segments)]
-        if gone:
-            out["indices"] = [i for i in out["indices"] if not _inside(i, segments)]
-            dropped[parent] = gone
-    return dropped
+        segments = (channel_outputs.get(comp_key) or {}).get("bad_segments") or []
+        marks = all_point_marks(out)
+        out["indices"] = [i for i in marks if not _inside(i, segments)]
+        out[INSIDE_BAD_KEY] = [i for i in marks if _inside(i, segments)]
+        if out[INSIDE_BAD_KEY]:
+            inside[parent] = out[INSIDE_BAD_KEY]
+    return inside
+
+
+def earlier_rule_entries(saved_channels, session_keys):
+    """
+    The companions' parents (ecg, ppg) in this session whose saved entry was
+    made under the earlier rule, which removed the marks inside bad stretches:
+    a saved point entry without INSIDE_BAD_KEY. Such a review can't be
+    continued or reconciled: what it removed is not in it (HLU, 2026-12-31:
+    those reviews are set aside).
+    """
+    return [parent for parent in sorted(companion_parents())
+            if parent in session_keys and (saved_channels.get(parent) or {}).get("mode") == "point"
+            and INSIDE_BAD_KEY not in saved_channels[parent]]
 
 
 def companion_provenance(provenance):
@@ -620,7 +643,7 @@ def unique_onsets(onsets, sfreq):
     return result
 
 
-def seed_annotations(raw, df, channel_configs, saved_channels, sfreq, machine_qc=None, exclude_seeds=None):
+def seed_annotations(raw, df, channel_configs, saved_channels, sfreq, machine_qc=None):
     """
     Pre-populates the Raw object's annotations for Stage B, decided PER
     CHANNEL rather than for the whole session at once: a channel present
@@ -662,9 +685,10 @@ def seed_annotations(raw, df, channel_configs, saved_channels, sfreq, machine_qc
     resulting peak indices). See HANDOFF.md's debugging history for the
     full incident -- don't reintroduce ch_names scoping here.
 
-    exclude_seeds: {point channel: [[start, end), ...]} -- automated peaks
-    inside these stretches aren't seeded (e.g. PPG peaks inside the
-    pre-marked bad_ppg stretches: bad stretches never keep peaks).
+    Every automated peak is seeded, inside pre-marked bad stretches too, and
+    a saved point channel comes back with both of its lists, the marks outside
+    and inside its bad stretches (HLU, 2026-12-31; until then automated peaks
+    inside the pre-marked bad_ppg/bad_ecg stretches weren't seeded).
     """
     onsets, durations, descriptions = [], [], []
 
@@ -672,7 +696,7 @@ def seed_annotations(raw, df, channel_configs, saved_channels, sfreq, machine_qc
         saved = saved_channels.get(ch_key)
 
         if saved and cfg["annotation_mode"] == "point" and saved.get("mode") == "point":
-            for idx in saved.get("indices", []):
+            for idx in all_point_marks(saved):
                 onsets.append(idx / sfreq)
                 durations.append(0.0)
                 descriptions.append(cfg["point_label"])
@@ -717,10 +741,7 @@ def seed_annotations(raw, df, channel_configs, saved_channels, sfreq, machine_qc
             continue
 
         peak_indices = np.where(df[auto_col].to_numpy())[0]
-        skip = (exclude_seeds or {}).get(ch_key) or []
         for idx in peak_indices:
-            if skip and _inside(int(idx), skip):
-                continue
             onsets.append(idx / sfreq)
             durations.append(0.0)
             descriptions.append(cfg["point_label"])
@@ -792,7 +813,8 @@ def check_saved_file_fits(payload, channels, path, sfreq=None, n_samples=None, w
     """
     Stops, plainly, when a saved file doesn't fit the current data file: a
     different sampling_rate, or marks that aren't whole sample numbers inside
-    it (point indices in [0, n); segments with 0 <= start < end <= n). Until
+    it (point indices, in "indices" and in "indices_in_bad_stretches", in
+    [0, n); segments with 0 <= start < end <= n). Until
     2026-09-26 such marks were dropped or kept silently. Kept "_legacy" entries
     are never loaded, so they aren't checked.
     """
@@ -812,7 +834,8 @@ def check_saved_file_fits(payload, channels, path, sfreq=None, n_samples=None, w
         if _is_legacy_key(ch_key):
             continue
         bad = 0
-        for i in entry.get("indices", []) or []:
+        # Both of a point entry's lists: the marks outside and inside its bad stretches.
+        for i in (entry.get("indices", []) or []) + (entry.get(INSIDE_BAD_KEY, []) or []):
             if isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < n_samples:
                 bad += 1
         for seg in entry.get("bad_segments", []) or []:
@@ -933,7 +956,11 @@ def export_annotations(raw, df, channel_configs, sfreq, snap_window_samples=None
     """
     Reads back whatever is currently in raw.annotations (after an RA session)
     and converts it into a per-channel dict:
-        point channels   -> {"mode": "point", "indices": [sorted ints]}
+        point channels   -> {"mode": "point", "indices": [sorted ints]}; ecg and ppg (the
+                            channels with a bad-stretch companion) also get
+                            "indices_in_bad_stretches": [sorted ints], the marks inside
+                            their final bad stretches, which "indices" then leaves out
+                            (split_peaks_by_bad_stretches())
         segment channels -> {"mode": "segment", "bad_segments": [[start, end], ...]}
     Channels with annotation_mode == "none" (read-only reference tracks
     like "event") are skipped entirely -- there's nothing an RA corrects on
@@ -1041,10 +1068,11 @@ def export_annotations(raw, df, channel_configs, sfreq, snap_window_samples=None
         if ch_key in channel_outputs and cfg["annotation_mode"] == "segment":
             channel_outputs[ch_key]["bad_segments"] = sorted(channel_outputs[ch_key]["bad_segments"])
 
-    # Bad stretches never keep peaks (HLU, 2026-09-27): e.g. PPG peaks inside
-    # the final bad_ppg stretches are dropped here, so the summary counts them
-    # and the saved file never holds them.
-    drop_peaks_in_bad_stretches(channel_outputs)
+    # Marks inside bad stretches are kept, in a list of their own (HLU,
+    # 2026-12-31): e.g. PPG peaks inside the final bad_ppg stretches move from
+    # "indices" to "indices_in_bad_stretches" here, so the summary counts them
+    # and the saved file holds both lists.
+    split_peaks_by_bad_stretches(channel_outputs)
     return channel_outputs
 
 
@@ -1239,9 +1267,16 @@ def check_interval_regularity(channel_outputs, channel_configs, sfreq):
     return flagged
 
 
-ANNOTATION_SCHEMA_VERSION = 2
+ANNOTATION_SCHEMA_VERSION = 3
 """
 Top-level "schema_version" of the per-RA and reconciled annotation JSON.
+Version 3 (HLU, 2026-12-31) adds "indices_in_bad_stretches" to ecg and ppg:
+the marks inside the final bad stretches, which versions 1 and 2 removed at
+saving. "indices" means what it meant: the marks outside them. A file gathers
+channels saved in different sessions, so this number says which version of
+the tool last WROTE the file, not how each entry was saved: an ecg or ppg
+entry without "indices_in_bad_stretches" was saved under the earlier rule
+(earlier_rule_entries()).
 Files without it are version 1 (before 2026-09-26). Version 2 adds, per
 channel: "seed" (segment channels pre-filled from MachineQC), "edit_history"
 (each saved session's added/removed/moved marks), "provenance" (the sample
@@ -1622,6 +1657,16 @@ def run_stage_b(df, sfreq, channel_configs, initials, out_dir, file_stem, source
                   "signal it was made on (PPG was then on the old timing), so it can't be used on this file. PPG "
                   "starts fresh; the earlier review is kept in the file under a name ending in '_legacy' when "
                   "you save.")
+        # A saved ECG or PPG review made under the earlier rule, which removed
+        # the peak marks inside bad stretches, is not continued: what it
+        # removed isn't in it, so going on would mix the two rules in one
+        # review (HLU, 2026-12-31: those reviews are set aside). Sessions on
+        # this file's other channels go ahead and carry the entry forward.
+        for parent in earlier_rule_entries(saved_channels, reviewed_keys):
+            raise SystemExit(f"Your saved {full_channel_configs[parent]['label']} review for this run was made with "
+                             f"an earlier version of PEBBL, which left out the peak marks inside bad stretches. It "
+                             f"can't be continued in this version. Nothing has been changed. Please tell the lab "
+                             f"staff.")
         # Only count channels actually relevant to (and seeded into) THIS
         # session -- previously this summed ALL saved channels regardless
         # of whether they were being reviewed now, misreporting e.g. old
@@ -1630,7 +1675,7 @@ def run_stage_b(df, sfreq, channel_configs, initials, out_dir, file_stem, source
         # Reviewed channels only: a guide row shares its channel's key (e.g.
         # "ppg" under ECG) but is never seeded (checkpoint-2 review).
         relevant_saved = {k: v for k, v in saved_channels.items() if k in reviewed_keys}
-        n_points = sum(len(v.get("indices", [])) for v in relevant_saved.values() if v.get("mode") == "point")
+        n_points = sum(len(all_point_marks(v)) for v in relevant_saved.values() if v.get("mode") == "point")
         n_segments = sum(len(v.get("bad_segments", [])) for v in relevant_saved.values() if v.get("mode") == "segment")
         print(f"\nResuming your previous session on this run: {n_points} point annotation(s) and "
               f"{n_segments} bad segment(s) restored from {os.path.basename(saved_path)}.")
@@ -1682,23 +1727,9 @@ def run_stage_b(df, sfreq, channel_configs, initials, out_dir, file_stem, source
     # the PPG check lines (ppg-plan §4b). PPG is a point channel, so they are
     # never pre-filled.
     ppg_invalid, ppg_note = ppg_invalid_spans(sidecar, len(df)) if "ppg" in reviewed_keys else ([], None)
-    # Bad stretches never keep peaks: a fresh parent's automated peaks inside
-    # its companion's pre-marked stretches (saved, or the machine's) aren't
-    # loaded; the edit history records them (HLU, 2026-09-27).
-    exclude_seeds, seeds_left_out = {}, {}
-    for comp_key, comp_cfg in COMPANION_CHANNELS.items():
-        parent = comp_cfg["companion_of"]
-        if comp_key not in full_channel_configs or parent in saved_channels:
-            continue
-        spans = (saved_channels.get(comp_key) or {}).get("bad_segments") if comp_key in saved_channels \
-            else (machine_qc.get(comp_key) or {}).get("segments")
-        auto_col = full_channel_configs[parent].get("auto_peaks_col")
-        if spans and auto_col in df.columns:
-            exclude_seeds[parent] = spans
-            seeds_left_out[parent] = [int(i) for i in np.flatnonzero(df[auto_col].to_numpy()) if _inside(int(i), spans)]
-
-    raw = seed_annotations(raw, df, full_channel_configs, saved_channels, sfreq, machine_qc=machine_qc,
-                           exclude_seeds=exclude_seeds)
+    # Every automated peak is loaded, inside the pre-marked bad stretches too
+    # (HLU, 2026-12-31; from 2026-09-27 until then those weren't loaded).
+    raw = seed_annotations(raw, df, full_channel_configs, saved_channels, sfreq, machine_qc=machine_qc)
 
     scalings = compute_scalings(df, full_channel_configs,
                                 exclude=raw_row_size_exclusions(full_channel_configs, sidecar, len(df)))
@@ -1751,10 +1782,8 @@ def run_stage_b(df, sfreq, channel_configs, initials, out_dir, file_stem, source
     for comp_key, comp_cfg in COMPANION_CHANNELS.items():
         if comp_key not in full_channel_configs:
             continue
-        left = len(seeds_left_out.get(comp_cfg["companion_of"], []))
-        print(f" - {comp_cfg['label']} (label '{comp_cfg['segment_label']}'): {comp_cfg['banner']}; peaks inside "
-              f"them are left out when you save"
-              + (f" ({left} automated peak(s) inside the pre-marked stretches weren't loaded)." if left else "."))
+        print(f" - {comp_cfg['label']} (label '{comp_cfg['segment_label']}'): {comp_cfg['banner']}. "
+              f"{PEAKS_IN_BAD_TEXT}")
     for line in guide_banner_lines(channel_configs, df, ppg_guide, sidecar, ecg_ppg_guide):
         print(f" - {line}")
     for line in full_range_banner_lines(full_channel_configs) + raw_row_banner_lines(full_channel_configs, sidecar):
@@ -1850,13 +1879,12 @@ def run_stage_b(df, sfreq, channel_configs, initials, out_dir, file_stem, source
             if ch_key in guide_shown:
                 record["guide_shown"] = guide_shown[ch_key]
                 outputs[ch_key]["guide_shown"] = bool(guide_shown[ch_key] or previous.get("guide_shown"))
-            # Peaks left out or dropped because they're inside a bad stretch (bad_ppg).
-            for comp_key, comp_cfg in COMPANION_CHANNELS.items():
-                if comp_cfg["companion_of"] == ch_key and comp_key in outputs:
-                    segments = outputs[comp_key].get("bad_segments") or []
-                    record["removed_in_bad_stretches"] = [i for i in record.get("removed") or [] if _inside(i, segments)]
-                    if seeds_left_out.get(ch_key):
-                        record["seeds_left_out_in_bad_stretches"] = seeds_left_out[ch_key]
+            # Nothing is removed or left out because it's inside a bad stretch
+            # any more, so the record no longer carries
+            # "removed_in_bad_stretches" or "seeds_left_out_in_bad_stretches"
+            # (records saved before 2026-12-31 keep theirs): "added",
+            # "removed" and "moved" are counted over both of the channel's
+            # lists (session_summary_gui.edit_record()).
             outputs[ch_key]["edit_history"] = list(previous.get("edit_history", [])) + [record]
         return save_annotation_json(out_dir, file_stem, initials, outputs, sfreq, source_file, retire=retired)
 
@@ -1894,22 +1922,14 @@ def run_stage_b(df, sfreq, channel_configs, initials, out_dir, file_stem, source
                              f"sure the signal is real.")
         if outputs.get("ppg", {}).get("mode") == "point" and "ppg" in df.columns:
             indices = outputs["ppg"]["indices"]
-            # Peaks inside the final bad_ppg stretches are already dropped, so
-            # the "inside a dropout" check uses those stretches.
+            # "indices" holds the peaks outside the final bad_ppg stretches
+            # (those inside are in their own list), so the "inside a dropout"
+            # check uses those stretches, and the checks here read only marks
+            # outside them, as before 2026-12-31.
             invalid = (outputs.get("bad_ppg") or {}).get("bad_segments", ppg_invalid) if "bad_ppg" in outputs \
                 else ppg_invalid
             lines += ppg_check_lines(indices, df["ppg"].to_numpy(), sfreq, invalid)
             lines += same_beat_lines(indices, sfreq)
-        # Peaks on screen inside a bad stretch (bad_ppg, bad_ecg) are dropped on save.
-        for comp_key, comp_cfg in COMPANION_CHANNELS.items():
-            parent = comp_cfg["companion_of"]
-            if comp_key not in outputs or parent not in full_channel_configs:
-                continue
-            dropped = _peaks_in_bad_on_screen(r, outputs, sfreq, label=full_channel_configs[parent]["point_label"],
-                                              companion=comp_key)
-            if dropped:
-                lines.append(f"{full_channel_configs[parent]['label']}: {dropped} peak(s) inside your bad stretches "
-                             f"will be left out when you save (bad stretches never keep peaks).")
         return lines
 
     decision, channel_outputs, n_changes = review_until_decided(
@@ -1923,18 +1943,24 @@ def run_stage_b(df, sfreq, channel_configs, initials, out_dir, file_stem, source
         finished_default=bool(reviewed_keys) and all(previous_status[k] == STATUS_COMPLETE for k in reviewed_keys),
         extra_warnings=step2_checks,
         seed_notes=seed_notes,
+        notes=peaks_in_bad_notes,
     )
     return finish_session(decision, channel_outputs, n_changes, previous_status, saved is not None, save,
                           existing_path=os.path.join(out_dir, f"{file_stem}_annotations_{initials}.json"))
 
 
-def _peaks_in_bad_on_screen(raw, outputs, sfreq, label="peak_ppg", companion="bad_ppg"):
-    """How many visible peak marks (label) sit inside the current companion's bad stretches (dropped on save)."""
-    segments = (outputs.get(companion) or {}).get("bad_segments") or []
-    if not segments:
-        return 0
-    return sum(1 for ann in raw.annotations
-               if ann["description"] == label and _inside(int(round(ann["onset"] * sfreq)), segments))
+def peaks_in_bad_notes(_raw, outputs):
+    """
+    {parent: text} for each ecg/ppg with peak marks inside its final bad
+    stretches, for the session summary. A note, not a warning: the marks are
+    saved, in their own list, and nothing is asked of the reviewer (until
+    2026-12-31 they were removed at saving, and a warning line said so). The
+    text follows the channel's name ("PPG has 3 peak marks ...") and is also
+    put in parentheses after its change line.
+    """
+    return {parent: f"has {len(out[INSIDE_BAD_KEY])} peak mark(s) inside your bad stretches; they are saved too"
+            for parent, out in ((p, outputs.get(p) or {}) for p in sorted(companion_parents()))
+            if out.get(INSIDE_BAD_KEY)}
 
 
 def _warn_if_inverted(df, channel_configs):
@@ -2064,7 +2090,7 @@ def review_until_decided(raw, show_viewer, export, check_intervals, channel_conf
                          finished_default=False,
                          tracker_hint="Tick this only when you've finished. Then set this channel to \"finished\" "
                                       "in the Google tracking spreadsheet (the terminal will remind you).",
-                         extra_warnings=None, blocking_warnings=None, seed_notes=None):
+                         extra_warnings=None, blocking_warnings=None, seed_notes=None, notes=None):
     """
     Shared Step 2/Step 3 loop: show the viewer, export what's there, show the
     session-summary dialog (session_summary_gui), and repeat while the RA
@@ -2074,7 +2100,10 @@ def review_until_decided(raw, show_viewer, export, check_intervals, channel_conf
     check_interval_regularity()-shaped flags. Optional callables, each
     `(raw, outputs) -> [lines]`: extra_warnings adds check lines; any line
     from blocking_warnings disables Save until it's fixed. seed_notes
-    ({ch_key: text}) says what each channel started from.
+    ({ch_key: text}) says what each channel started from. notes, an optional
+    callable `(raw, outputs) -> {ch_key: text}`, adds a note that depends on
+    what is on screen now (e.g. peaks_in_bad_notes()); it is shown where the
+    seed notes are, never among the warnings.
     """
     with contextlib.redirect_stdout(io.StringIO()):
         baseline = export(raw, None)
@@ -2091,10 +2120,13 @@ def review_until_decided(raw, show_viewer, export, check_intervals, channel_conf
         for line in extra + blocking:
             print(f"CHECK: {line}")
         summary_kwargs = {"blocking_lines": blocking} if blocking else {}
-        if seed_notes:
+        all_notes = dict(seed_notes or {})
+        for k, note in (notes(raw, outputs) if notes else {}).items():
+            all_notes[k] = f"{all_notes[k]}; {note}" if all_notes.get(k) else note
+        if all_notes:
             summary_kwargs["seed_lines"] = [f"{channel_configs.get(k, {}).get('label', k)} {note}"
-                                            for k, note in seed_notes.items()]
-        change_lines = session_summary_gui.format_change_lines(changes, channel_configs, seed_notes)
+                                            for k, note in all_notes.items()]
+        change_lines = session_summary_gui.format_change_lines(changes, channel_configs, all_notes)
         warning_lines = _format_warning_lines(merges, flagged, channel_configs, extra)
         decision = session_summary_gui.show_session_summary(
             heading,

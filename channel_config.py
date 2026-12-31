@@ -364,10 +364,13 @@ REFERENCE_CHANNELS = {
 # a fresh one starts from the machine's PPG dropout flags (MachineQC.ppg,
 # via machine_qc_source), RAs add or delete stretches with the "bad_ppg"
 # label, and it is saved as its own segment entry next to the PPG peaks.
-# Bad stretches never keep peaks: automated peaks inside a pre-marked
-# stretch aren't loaded, and peaks inside any final stretch are dropped on
-# save (annotation_io.drop_peaks_in_bad_stretches()). Its provenance is the
-# ppg column's.
+# Marks inside bad stretches are kept (HLU, 2026-12-31; from 2026-09-27
+# until then "bad stretches never keep peaks"): every automated peak is
+# loaded, inside pre-marked stretches too, and on save the parent's marks are
+# split by the final stretches into "indices" (outside) and INSIDE_BAD_KEY
+# (inside), so what to do with the marks inside is decided in the analysis
+# (annotation_io.split_peaks_by_bad_stretches()). Its provenance is the ppg
+# column's.
 COMPANION_CHANNELS = {
     "bad_ppg": {
         "mne_type": "bio",
@@ -397,6 +400,32 @@ COMPANION_CHANNELS = {
         "banner": "mark stretches only where R peaks can't be located (correct them wherever you can)",
     },
 }
+
+INSIDE_BAD_KEY = "indices_in_bad_stretches"
+"""
+A companion's parent entry (ecg, ppg) saves its marks in two lists: "indices",
+the marks outside the final bad stretches, and this one, the marks inside
+them (HLU, 2026-12-31: kept "in a list of their own", so the analysis decides
+what to do with them). Every ecg/ppg entry saved from schema version 3 on has
+it, empty when there are none: an ecg/ppg entry WITHOUT this key was saved
+under the earlier rule, which removed those marks.
+"""
+
+
+PEAKS_IN_BAD_TEXT = ("Peak marks inside a bad stretch stay on screen and are saved with your review. Correct them "
+                     "where you can see the beats; where you can't, leave them.")
+"""What reviewers are told about marks inside bad stretches, in Step 2's and Step 3's opening text (HLU, 2026-12-31)."""
+
+
+def companion_parents():
+    """The point channels that have a bad-stretch companion (ecg, ppg)."""
+    return {cfg["companion_of"] for cfg in COMPANION_CHANNELS.values()}
+
+
+def all_point_marks(entry):
+    """Every mark of a saved or exported point entry, outside and inside its bad stretches, sorted."""
+    entry = entry or {}
+    return sorted(set(entry.get("indices") or []) | set(entry.get(INSIDE_BAD_KEY) or []))
 
 
 def with_companions(channel_configs):

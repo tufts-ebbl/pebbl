@@ -133,7 +133,9 @@ def test_ppg_without_provenance(tmp):
     syn = os.path.join(tmp, "ppg_syn")
     os.makedirs(syn)
     with open(os.path.join(syn, "t_annotations_hlu.json"), "w") as f:
-        json.dump({"sampling_rate": sfreq, "channels": {"ppg": dict(old)}}, f)
+        # (With the list of marks inside bad stretches, so it isn't an entry saved under the earlier rule, which
+        # stops on any data: test_ppg_build.py, test_peaks_in_bad_stretches.)
+        json.dump({"sampling_rate": sfreq, "channels": {"ppg": {**old, "indices_in_bad_stretches": []}}}, f)
     with patch.object(mne.io.RawArray, "plot", return_value=None), QUIET(io.StringIO()) as out:
         run_stage_b(df, sfreq, {"ppg": CHANNELS["ppg"]}, "hlu", syn, "t", "t")
     assert "saved before 2026-09-26" not in out.getvalue()
@@ -169,12 +171,15 @@ def test_unreadable_files(tmp):
     text = expect_exit(lambda: save_annotation_json(folder, STEM, "hlu", new, 1000, STEM), "can't be read", "RESCUED")
     rescued = [n for n in os.listdir(folder) if "_RESCUED_" in n]
     assert len(rescued) == 1 and json.load(open(os.path.join(folder, rescued[0])))["channels"] == new, text
+    assert json.load(open(os.path.join(folder, rescued[0])))["schema_version"] == 3, "the rescue file's version"
     assert open(path, "rb").read() == before and os.listdir(os.path.join(folder, "backups"))
     rec_folder = os.path.join(tmp, "bad_rec")
     write(os.path.join(rec_folder, f"{STEM}_annotations_reconciled.json"), "{")
     expect_exit(lambda: save_reconciled_json(rec_folder, STEM, dict(new), 1000, STEM, "aa", "bb", reconciler="hl"),
                 "reconciled file", "RESCUED")
-    assert [n for n in os.listdir(rec_folder) if "_RESCUED_" in n]
+    rec_rescued = [n for n in os.listdir(rec_folder) if "_RESCUED_" in n]
+    assert len(rec_rescued) == 1
+    assert json.load(open(os.path.join(rec_folder, rec_rescued[0])))["schema_version"] == 3
 
     # An unreadable ECG template, or one with peaks outside the file.
     df, _ = generate_synthetic_demo(duration_sec=20)

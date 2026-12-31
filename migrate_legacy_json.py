@@ -82,6 +82,7 @@ import numpy as np
 import pandas as pd
 
 from annotation_io import DEFAULT_SNAP_WINDOW_SEC, STATUS_IN_PROGRESS, save_annotation_json
+from channel_config import INSIDE_BAD_KEY
 from physio_io import build_run_path, load_physio_tsv, read_sidecar, sidecar_path_for
 from ppg_checks import markers_off_top
 from provenance import channel_provenance
@@ -230,7 +231,9 @@ def migrate(derivatives_root, box_path, apply=False, overrides=None):
                   f"see this script's module docstring for why; note it manually if it matters.")
 
         if apply:
-            channel_outputs = {"ecg": {"mode": "point", "indices": result["indices"]}}
+            # A notebook review had no ECG bad stretches, so no mark is inside one
+            # (the empty list marks the entry as holding every mark; channel_config.INSIDE_BAD_KEY).
+            channel_outputs = {"ecg": {"mode": "point", "indices": result["indices"], INSIDE_BAD_KEY: []}}
             save_annotation_json(out_dir, result["file_stem"], result["initials"],
                                   channel_outputs, result["sfreq"], result["source_file"])
         print()
@@ -395,7 +398,8 @@ def upgrade_one(legacy_path, box_path, overrides=None, upgraded_on=None):
     sidecar = read_sidecar(sidecar_path_for(tsv_path))
     provenance = channel_provenance(tsv_path, sidecar, ["ecg"], n).get("ecg")
     entry = {
-        "mode": "point", "indices": indices, "snap_window_samples": tolerance, "status": STATUS_IN_PROGRESS,
+        "mode": "point", "indices": indices, INSIDE_BAD_KEY: [], "snap_window_samples": tolerance,
+        "status": STATUS_IN_PROGRESS,
         "reviewed_span": [0, n], "guide_shown": False, "edit_history": [record],
         "migrated_from": {
             "file": os.path.basename(legacy_path), "sha256": _sha256(legacy_path),

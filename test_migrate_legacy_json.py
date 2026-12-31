@@ -124,7 +124,7 @@ def test_upgrade(tmp_dir):
     with open(path_001) as f:
         saved = json.load(f)
     ecg = saved["channels"]["ecg"]
-    assert saved["schema_version"] == 2 and "coordinate_space" in saved and saved["initials"] == "hlu"
+    assert saved["schema_version"] == 3 and "coordinate_space" in saved and saved["initials"] == "hlu"
     assert ecg["indices"] == peaks and ecg["status"] == "in_progress" and ecg["reviewed_span"] == [0, len(df)]
     assert ecg["guide_shown"] is False and ecg["snap_window_samples"] == 50
     sidecar = read_sidecar(sidecar_path_for(stems["001"][0]))
@@ -272,7 +272,10 @@ def main():
         assert os.path.exists(expected_out), "expected the converted file to be written"
         with open(expected_out) as f:
             written = json.load(f)
-        assert written["channels"]["ecg"] == {"mode": "point", "indices": [100, 200, 300]}
+        # A notebook review had no ECG bad stretches: the list of marks inside them is there and empty,
+        # so the entry isn't taken for one saved under the earlier rule (HLU, 2026-12-31).
+        assert written["channels"]["ecg"] == {"mode": "point", "indices": [100, 200, 300],
+                                              "indices_in_bad_stretches": []}
         assert written["initials"] == "hlu"
         original_legacy_path = os.path.join(
             os.path.dirname(build_run_path(tmp_dir_migrate, "001", "1")),
