@@ -316,6 +316,7 @@ git clone https://github.com/tufts-ebbl/pebbl.git</pre>
   <li><strong>Delete a peak:</strong> with the peak label chosen, drag a small box over the mark (the two merge into one box), click the box, then right-click it.</li>
   <li><strong>Move a peak:</strong> delete it, then add a new one. <strong>Never drag a new box over a mark you want to keep:</strong> the two merge, and one is lost.</li>
   <li><strong>Mark a bad stretch:</strong> choose the channel's bad label (<span class="label">bad_ecg</span>, <span class="label">bad_ppg</span>, <span class="label">bad_rsp</span>, <span class="label">bad_eda</span>, <span class="label">bad_sbp</span>, <span class="label">bad_dbp</span> or <span class="label">bad_emg_cor</span>) and drag across the stretch. Drag its edges to resize it; right-click it to delete it. If PEBBL says the computer's stretches on a channel count whatever you do, leave them and only add your own.</li>
+  <li><strong>A peak mark inside a bad stretch:</strong> it stays on screen and is saved with your review. Correct it if you can see the beat there; if you can't, leave it. To delete a mark inside a bad stretch, first choose the peak label in the label list. To delete or resize the stretch, first choose the bad label. If you delete a stretch by accident, draw it again.</li>
 </ul>
 <figure>
   <img src="img/eda_viewer.png" alt="An EDA review: a shaded bad_eda stretch covers a sudden square drop in the EDA trace; a smooth rise a few seconds later is left unmarked. The breathing guide row is underneath." width="1280" height="720">
@@ -347,7 +348,7 @@ git clone https://github.com/tufts-ebbl/pebbl.git</pre>
   <div class="mark"><div class="h">Fix</div><ul>
     <li>Add a peak on any heartbeat without one.</li>
     <li>Delete peaks on T waves (the rounder bump after each beat) or on noise.</li>
-    <li>Mark <span class="label">bad_ecg</span> only where you can't tell where the R peaks are. Peaks inside a bad stretch are dropped automatically.</li></ul></div>
+    <li>Mark <span class="label">bad_ecg</span> only where you can't tell where the R peaks are. Peak marks inside a bad stretch stay and are saved with your review.</li></ul></div>
   <div class="keep"><div class="h">Leave alone</div><ul>
     <li>Premature beats: an early, sometimes odd-looking beat is real.</li>
     <li>Natural changes in heart rate.</li></ul></div>
@@ -373,7 +374,7 @@ git clone https://github.com/tufts-ebbl/pebbl.git</pre>
     <li>The small pulse right after an early heartbeat. It's a real pulse: give it a peak on its tallest bump, as for any other pulse.</li>
     <li>Never add a peak where you can't see a pulse, even if the rhythm says one should be there.</li></ul></div>
 </div>
-<p>The computer's dropouts start marked as <span class="label">bad_ppg</span>, and peaks inside them aren't loaded. Delete or shrink a marked stretch if the pulse there is clearly fine.</p>
+<p>The computer's dropouts start marked as <span class="label">bad_ppg</span>. The computer's pulse marks are shown inside them too. Delete or shrink a marked stretch if the pulse there is clearly fine; its marks stay.</p>
 </div>
 
 <div class="chan">

@@ -70,6 +70,7 @@ import sys
 import numpy as np
 
 import study_profile
+from channel_config import INSIDE_BAD_KEY
 from physio_io import build_run_path, load_physio_tsv, read_sidecar, sidecar_path_for
 from provenance import column_sha256
 
@@ -156,6 +157,7 @@ def saved_indices(paths):
         values = []
         for ch in _live_channels(payload).values():
             values += _ints(ch.get("indices", []))
+            values += _ints(ch.get(INSIDE_BAD_KEY, []))  # ecg/ppg marks inside bad stretches (kept since 2026-12-31)
             # Segment ends are exclusive ([start, end)): the last sample a
             # segment covers is end - 1. Using end itself flagged every span
             # ending exactly at the file end (common since MachineQC pre-fill)

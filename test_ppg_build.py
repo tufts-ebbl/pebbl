@@ -13,7 +13,7 @@ Phase 4 (multisignal-annotation_ppg-plan_20260925-2327.md):
       two markers on one pulse -- which BLOCKS saving in Step 3)
   4c  per-channel provenance (sample count + the shared content hash) is saved
       in Steps 2 and 3; a changed signal stops a resumed session or Step 3;
-      per-session edit history; schema_version 2
+      per-session edit history; schema_version 3 (2 until 2026-12-31)
   4d  check_reprocess_alignment reports PPG separately
   run-8 decisions (2026-09-26): an empty (all-NaN) channel is dropped from
       the default and refused by name or when handed to Step 2/3 directly;
@@ -103,7 +103,7 @@ def test_guide_step2_and_3():
             assert json.load(f)["channels"]["ecg"]["guide_shown"] is False
 
         # Step 3: the guide row is there, never exported, and recorded.
-        a = {"ecg": {"mode": "point", "indices": [1000, 2000], "status": "complete"}}
+        a = {"ecg": {"mode": "point", "indices": [1000, 2000], "indices_in_bad_stretches": [], "status": "complete"}}
         raw3, _ = build_reconciliation_raw(df, ecg_only, sfreq, a, a, "aa", "bb", ppg_guide=True, ecg_ppg_guide=True)
         assert list(raw3.ch_names) == ["ecg", "ppg"]
         assert set(export_reconciled(raw3, df, ecg_only, sfreq, "aa", "bb")) == {"ecg"}
@@ -272,7 +272,8 @@ def test_ppg_checks():
     peaks = list(np.where(df["ppg_peaks"].to_numpy())[0])
     doubled = sorted(peaks + [peaks[5] - 75])
     assert same_beat_lines(peaks, sfreq) == [] and len(same_beat_lines(doubled, sfreq)) == 1
-    a = {"ppg": {"mode": "point", "indices": [int(i) for i in doubled], "status": "complete"}}
+    a = {"ppg": {"mode": "point", "indices": [int(i) for i in doubled], "indices_in_bad_stretches": [],
+                 "status": "complete"}}
     captured = {}
 
     def summary(heading, change_lines, warning_lines, n, **kwargs):
@@ -311,7 +312,7 @@ def test_provenance_and_history():
         with open(result.saved_path) as f:
             saved = json.load(f)
         entry = saved["channels"]["ppg"]
-        assert saved["schema_version"] == 2
+        assert saved["schema_version"] == 3
         assert entry["provenance"] == {"number_of_samples": 742091, "pipeline_commit": meta["Provenance"]["PipelineCommit"],
                                        "signal_sha256": SUB001_PPG_SHA,
                                        "signal_sha256_def": "physioprocess-column-sha256-v1"}, entry["provenance"]
@@ -459,9 +460,11 @@ def test_checkpoint2_fixes():
         print("   OK: the resume count covers only reviewed channels")
 
         # Reconciled file: edit history, reviewer origin, everyone's guide state.
-        a = {"ecg": {"mode": "point", "indices": [int(peaks[1]), int(peaks[3])], "status": "complete",
+        a = {"ecg": {"mode": "point", "indices": [int(peaks[1]), int(peaks[3])], "indices_in_bad_stretches": [],
+                     "status": "complete",
                      "guide_shown": True}}
-        b = {"ecg": {"mode": "point", "indices": [int(peaks[1]), int(peaks[6])], "status": "complete",
+        b = {"ecg": {"mode": "point", "indices": [int(peaks[1]), int(peaks[6])], "indices_in_bad_stretches": [],
+                     "status": "complete",
                      "guide_shown": False}}
         with patch.object(mne.io.RawArray, "plot", return_value=None), QUIET(io.StringIO()):
             rc = run_stage_c(df, sfreq, ecg_only, os.path.join(tmp, "rec"), "g", "s", a, b, "aa", "bb",
@@ -563,7 +566,8 @@ def test_step3_default_order():
         for who in ("aa", "bb"):
             with open(os.path.join(tmp, f"synthetic_demo_run1_annotations_{who}.json"), "w") as f:
                 json.dump({"initials": who, "channels": {
-                    "ppg": {"mode": "point", "indices": ppg_peaks, "status": "complete"},
+                    "ppg": {"mode": "point", "indices": ppg_peaks, "indices_in_bad_stretches": [],
+                            "status": "complete"},
                     "rsp": {"mode": "point", "indices": [1000, 5000], "status": "complete"}}}, f)
         out = io.StringIO()
         with patch.object(sys, "argv", ["physio_review.py", "--synthetic", "--duration", "30", "--run", "1",
@@ -598,7 +602,7 @@ def test_g2_no_guide_on_old_pipeline():
         assert seen["names"] == ["ecg"] and "before the PPG timing fix" in out.getvalue(), (seen, out.getvalue()[:300])
         with open(r.saved_path) as f:
             assert json.load(f)["channels"]["ecg"]["guide_shown"] is False
-        a = {"ecg": {"mode": "point", "indices": [1000, 2000], "status": "complete"}}
+        a = {"ecg": {"mode": "point", "indices": [1000, 2000], "indices_in_bad_stretches": [], "status": "complete"}}
         raw3, _ = build_reconciliation_raw(df, ecg_only, sfreq, a, a, "aa", "bb", ppg_guide=True, sidecar=old,
                                            ecg_ppg_guide=True)
         assert list(raw3.ch_names) == ["ecg"]
@@ -733,7 +737,8 @@ def test_run8_decisions():
         for who in ("aa", "bb"):
             with open(os.path.join(tmp, f"synthetic_demo_run1_annotations_{who}.json"), "w") as f:
                 json.dump({"initials": who, "channels": {
-                    "ecg": {"mode": "point", "indices": ecg_peaks, "status": "complete"},
+                    "ecg": {"mode": "point", "indices": ecg_peaks, "indices_in_bad_stretches": [],
+                            "status": "complete"},
                     "sbp": {"mode": "segment", "bad_segments": [], "status": "complete"}}}, f)
         out = io.StringIO()
         with patch.object(sys, "argv", ["physio_review.py", "--synthetic", "--duration", "20", "--run", "1",
@@ -860,7 +865,7 @@ def test_run8_review_fixes():
         for who in ("aa", "bb"):
             with open(os.path.join(rec_dir, f"synthetic_demo_run1_annotations_{who}.json"), "w") as f:
                 json.dump({"initials": who, "channels": {
-                    "ecg": {"mode": "point", "indices": [1000, 2000], "status": "complete"}}}, f)
+                    "ecg": {"mode": "point", "indices": [1000, 2000], "indices_in_bad_stretches": [], "status": "complete"}}}, f)
         try:
             with patch.object(sys, "argv", ["physio_review.py", "--synthetic", "--duration", "20", "--run", "1",
                                             "--out-dir", rec_dir, "--stage", "3", "--compare-initials", "aa,bb",
@@ -964,9 +969,11 @@ def test_run8_review_fixes():
 
 
 def test_bad_ppg_channel():
-    print("bad_ppg (HLU, 2026-09-27): PPG's bad stretches, pre-marked from the machine, edited by RAs, never keep peaks...")
+    print("bad_ppg (HLU, 2026-09-27): PPG's bad stretches, pre-marked from the machine, edited by RAs; the peak "
+          "marks inside them are kept, in a list of their own (HLU, 2026-12-31)...")
     from annotation_io import export_annotations, seed_annotations
     from channel_config import COMPANION_CHANNELS
+    from reconcile import agreement_statistics
     df, sfreq = generate_synthetic_demo(duration_sec=20)
     n = len(df)
     df = df.copy()
@@ -991,17 +998,22 @@ def test_bad_ppg_channel():
             r = run_stage_b(df, sfreq, {"ppg": CHANNELS["ppg"]}, "zz", tmp, "t", "s", sidecar=sidecar)
         assert seen["names"] == ["ppg", "event"], "no extra row: bad stretches are annotations"
         assert (span[0], span[1] - span[0], "bad_ppg") in seen["ann"], "pre-marked from the machine"
-        peak_marks = [o for o, d, desc in seen["ann"] if desc == "peak_ppg"]
-        assert seeds[4] not in peak_marks and seeds[5] not in peak_marks, "seeds inside it aren't loaded"
-        assert "2 automated peak(s) inside the pre-marked stretches weren't loaded" in out.getvalue(), out.getvalue()
+        peak_marks = sorted(o for o, d, desc in seen["ann"] if desc == "peak_ppg")
+        assert peak_marks == seeds, "every machine mark is loaded, the two inside the pre-marked stretch too"
+        assert "weren't loaded" not in out.getvalue() and "left out" not in out.getvalue(), out.getvalue()
+        assert ("Peak marks inside a bad stretch stay on screen and are saved with your review. Correct them where "
+                "you can see the beats; where you can't, leave them.") in out.getvalue(), out.getvalue()
         with open(r.saved_path) as f:
             saved = json.load(f)["channels"]
         assert saved["bad_ppg"]["bad_segments"] == [span] and saved["bad_ppg"]["seed"]["source"] == "MachineQC"
         assert saved["ppg"]["indices"] == [s for s in seeds if s not in (seeds[4], seeds[5])]
-        assert saved["ppg"]["edit_history"][0]["seeds_left_out_in_bad_stretches"] == [seeds[4], seeds[5]]
+        assert saved["ppg"]["indices_in_bad_stretches"] == [seeds[4], seeds[5]], "kept, in a list of their own"
+        record = saved["ppg"]["edit_history"][0]
+        assert (record["added"], record["removed"], record["moved"]) == ([], [], []), record
+        assert "seeds_left_out_in_bad_stretches" not in record and "removed_in_bad_stretches" not in record
         assert saved["bad_ppg"]["status"] == saved["ppg"]["status"] == "complete"
 
-        # An RA-marked stretch drops the peaks inside it on save, and the summary says so.
+        # An RA-marked stretch moves the peaks inside it to the list of their own on save; none is lost.
         configs = COMPANION_CHANNELS and {"ppg": CHANNELS["ppg"], "bad_ppg": COMPANION_CHANNELS["bad_ppg"]}
         raw = build_raw(df, {"ppg": CHANNELS["ppg"]}, sfreq)
         raw = seed_annotations(raw, df, configs, {}, sfreq)
@@ -1010,13 +1022,13 @@ def test_bad_ppg_channel():
                                                               ["bad_ppg"]))
         with QUIET(io.StringIO()):
             exported = export_annotations(raw, df, configs, sfreq)
+        keep = [s for s in seeds if s not in (seeds[8], seeds[9])]
         assert exported["bad_ppg"]["bad_segments"] == [new_bad]
-        assert seeds[8] not in exported["ppg"]["indices"] and seeds[9] not in exported["ppg"]["indices"]
-        assert seeds[7] in exported["ppg"]["indices"]
+        assert exported["ppg"]["indices"] == keep and seeds[7] in exported["ppg"]["indices"]
+        assert exported["ppg"]["indices_in_bad_stretches"] == [seeds[8], seeds[9]]
 
         # The gap check ignores gaps across a bad stretch; an uncovered long gap is still flagged.
         from annotation_io import check_interval_regularity
-        keep = [s for s in seeds if s not in (seeds[8], seeds[9])]
         with QUIET(io.StringIO()):
             covered = check_interval_regularity({"ppg": {"mode": "point", "indices": keep},
                                                  "bad_ppg": {"mode": "segment", "bad_segments": [new_bad]}},
@@ -1026,34 +1038,88 @@ def test_bad_ppg_channel():
         near = lambda flags: [f for f in flags if abs(f[1] * sfreq - seeds[7]) < 5]
         assert not near(covered) and near(uncovered), (covered, uncovered)
 
-        # Step 3: reviewers' bad stretches are reconciled; a review saved before bad_ppg existed counts as none.
-        seen.clear()
-        a = {"ppg": {"mode": "point", "indices": keep, "status": "complete"},
+        # Step 3. Reviewer aa marked a stretch bad, so its two marks are in aa's list of marks inside bad
+        # stretches; reviewer bb marked no stretch, so the same two marks are in bb's "indices". Each beat is
+        # shown once, as agreed; the stretch is aa's only; the agreement figures still count only the marks
+        # outside each reviewer's own bad stretches.
+        a = {"ppg": {"mode": "point", "indices": keep, "indices_in_bad_stretches": [seeds[8], seeds[9]],
+                     "status": "complete"},
              "bad_ppg": {"mode": "segment", "bad_segments": [new_bad], "status": "complete"}}
-        b = {"ppg": {"mode": "point", "indices": keep, "status": "complete"}}
-        with patch.object(mne.io.RawArray, "plot", plot), QUIET(io.StringIO()):
+        b = {"ppg": {"mode": "point", "indices": seeds, "indices_in_bad_stretches": [], "status": "complete"},
+             "bad_ppg": {"mode": "segment", "bad_segments": [], "status": "complete"}}
+        seen.clear()
+        out = io.StringIO()
+        with patch.object(mne.io.RawArray, "plot", plot), QUIET(out):
             rc = run_stage_c(df, sfreq, {"ppg": CHANNELS["ppg"]}, os.path.join(tmp, "rec"), "t", "s", a, b, "aa", "bb",
                              reconciler="hl", sidecar=sidecar)
         assert seen["names"] == ["ppg", "event"]
         assert any(desc == "bad_ppg_only_aa" for _o, _d, desc in seen["ann"]), seen["ann"]
+        assert sorted(o for o, _d, desc in seen["ann"] if desc == "peak_ppg_agree") == seeds, "each beat shown once"
+        assert not [desc for _o, _d, desc in seen["ann"] if desc in ("peak_ppg_only_aa", "peak_ppg_only_bb")]
+        assert "peak marks inside the final bad stretches are saved too" in out.getvalue(), out.getvalue()
+        assert ("the agreement figures count the peak marks outside each reviewer's own bad stretches"
+                in out.getvalue()), out.getvalue()
         with open(rc.saved_path) as f:
-            rec = json.load(f)["channels"]
-        assert rec["bad_ppg"]["bad_segments"] == [new_bad] and rec["ppg"]["indices"] == keep
+            final = json.load(f)
+        rec = final["channels"]
+        assert final["schema_version"] == 3
+        assert rec["bad_ppg"]["bad_segments"] == [new_bad], "the stretch was left: it is kept"
+        assert rec["ppg"]["indices"] == keep and rec["ppg"]["indices_in_bad_stretches"] == [seeds[8], seeds[9]]
+        assert rec["ppg"]["reviewer_origin"]["agreed"] == seeds, "the origins cover every mark shown"
+        outside_only = agreement_statistics({"ppg": {"mode": "point", "indices": keep}},
+                                            {"ppg": {"mode": "point", "indices": seeds}},
+                                            {"ppg": CHANNELS["ppg"]}, sfreq, n, round(0.05 * sfreq))
+        assert final["agreement"]["ppg"] == json.loads(json.dumps(outside_only["ppg"])), final["agreement"]["ppg"]
+        assert (final["agreement"]["ppg"]["agreed"], final["agreement"]["ppg"]["only_b"]) == (len(keep), 2), \
+            "bb's two marks in aa's bad stretch still count as bb's only in the figures"
+
+        # The reconciler removes aa's stretch: its two marks are then in "indices", and none is lost.
+        def plot_remove_stretch(self, *args, **kwargs):
+            self.annotations.delete([i for i, a in enumerate(self.annotations)
+                                     if a["description"] == "bad_ppg_only_aa"])
+
+        with patch.object(mne.io.RawArray, "plot", plot_remove_stretch), QUIET(io.StringIO()):
+            rc2 = run_stage_c(df, sfreq, {"ppg": CHANNELS["ppg"]}, os.path.join(tmp, "rec2"), "t", "s", a, b, "aa",
+                              "bb", reconciler="hl", sidecar=sidecar)
+        with open(rc2.saved_path) as f:
+            rec2 = json.load(f)["channels"]
+        assert rec2["bad_ppg"]["bad_segments"] == [] and rec2["ppg"]["indices"] == seeds
+        assert rec2["ppg"]["indices_in_bad_stretches"] == []
+
+        # A reviewer's PPG saved under the earlier rule (no list of marks inside bad stretches) is not reconciled.
+        old_a = {"ppg": {"mode": "point", "indices": keep, "status": "complete"}, "bad_ppg": a["bad_ppg"]}
+        for first, second, who in ((old_a, b, "aa"), (b, old_a, "bb")):
+            try:
+                with patch.object(mne.io.RawArray, "plot", plot), QUIET(io.StringIO()):
+                    run_stage_c(df, sfreq, {"ppg": CHANNELS["ppg"]}, os.path.join(tmp, "rec3"), "t", "s", first,
+                                second, "aa", "bb", reconciler="hl", sidecar=sidecar)
+                raise AssertionError("an earlier-rule PPG review was reconciled")
+            except SystemExit as e:
+                assert str(e) == (f"Reviewer {who}'s PPG review was made with an earlier version of PEBBL, which left "
+                                  f"out the peak marks inside bad stretches, so it can't be reconciled. {who} needs to "
+                                  f"redo PPG in Step 2 first. Nothing has been changed."), str(e)
+        assert not os.path.exists(os.path.join(tmp, "rec3")) or not os.listdir(os.path.join(tmp, "rec3"))
+
         # ECG sessions get no bad_ppg.
         seen.clear()
         with patch.object(mne.io.RawArray, "plot", plot), QUIET(io.StringIO()):
             r2 = run_stage_b(df, sfreq, {"ecg": CHANNELS["ecg"]}, "zz", os.path.join(tmp, "e"), "t", "s",
                              sidecar=sidecar)
         with open(r2.saved_path) as f:
-            assert set(json.load(f)["channels"]) == {"ecg", "bad_ecg"}, "ECG gets bad_ecg, not bad_ppg"
-        print("   OK: no extra row; pre-marked from MachineQC; seeds inside not loaded (recorded); RA stretches drop "
-              "peaks on save; gap check ignores covered gaps only; Step 3 reconciles it; not in ECG sessions")
+            ecg_file = json.load(f)["channels"]
+        assert set(ecg_file) == {"ecg", "bad_ecg"}, "ECG gets bad_ecg, not bad_ppg"
+        assert ecg_file["ecg"]["indices_in_bad_stretches"] == [], "the list is there, empty, with no bad stretch"
+        print("   OK: no extra row; pre-marked from MachineQC; marks inside loaded and saved in their own list; RA "
+              "stretches move marks to it on save; gap check ignores covered gaps only; Step 3 shows each beat once, "
+              "splits by the reconciler's stretches, keeps the agreement figures, refuses an earlier-rule review; "
+              "not in ECG sessions")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
 def test_bad_ecg_channel():
-    print("bad_ecg (HLU, 2026-09-27): ECG's bad stretches, blank at the start, RA-marked, never keep peaks...")
+    print("bad_ecg (HLU, 2026-09-27): ECG's bad stretches, blank at the start, RA-marked; the peak marks inside "
+          "them are kept, in a list of their own (HLU, 2026-12-31)...")
     from annotation_io import check_interval_regularity
     df, sfreq = generate_synthetic_demo(duration_sec=20)
     peaks = [int(i) for i in np.flatnonzero(df["ecg_peaks"].to_numpy())]
@@ -1072,7 +1138,7 @@ def test_bad_ecg_channel():
         captured = {}
 
         def summary(heading, change_lines, warning_lines, n_changes, **kwargs):
-            captured["warnings"] = warning_lines
+            captured.update(warnings=warning_lines, changes=change_lines, seed_lines=kwargs.get("seed_lines", []))
             return session_summary_gui.SessionDecision(session_summary_gui.SAVE, finished=True)
 
         with patch.object(mne.io.RawArray, "plot", plot), \
@@ -1081,20 +1147,284 @@ def test_bad_ecg_channel():
         assert seen["names"] == ["ecg"], "no extra row"
         assert "bad_ecg" in seen["labels"], "the label is offered from the start (placeholder)"
         assert "ECG bad stretches (label 'bad_ecg'): mark stretches only where R peaks can't be located" in out.getvalue()
-        assert any("ECG: 2 peak(s) inside your bad stretches will be left out" in w for w in captured["warnings"]), \
-            captured["warnings"]
+        # A note with the channel's line, not a warning: nothing is asked of the reviewer.
+        note = "has 2 peak mark(s) inside your bad stretches; they are saved too"
+        assert not any("inside your bad stretches" in w for w in captured["warnings"]), captured["warnings"]
+        assert any(line.startswith("ECG ") and note in line for line in captured["seed_lines"]), captured
+        assert any(line.startswith("ECG: 0 peaks added, 0 removed, 0 moved") and note in line
+                   for line in captured["changes"]), captured["changes"]
         with open(r.saved_path) as f:
             saved = json.load(f)["channels"]
         assert saved["bad_ecg"]["bad_segments"] == [bad] and "seed" not in saved["bad_ecg"], "blank start, no seed"
-        assert peaks[6] not in saved["ecg"]["indices"] and peaks[7] not in saved["ecg"]["indices"]
-        assert sorted(saved["ecg"]["edit_history"][0]["removed_in_bad_stretches"]) == [peaks[6], peaks[7]]
+        assert saved["ecg"]["indices"] == [p for p in peaks if p not in (peaks[6], peaks[7])]
+        assert saved["ecg"]["indices_in_bad_stretches"] == [peaks[6], peaks[7]], "kept, in a list of their own"
+        record = saved["ecg"]["edit_history"][0]
+        assert (record["added"], record["removed"], record["moved"]) == ([], [], []), "drawing a stretch removes no mark"
+        assert "removed_in_bad_stretches" not in record and "seeds_left_out_in_bad_stretches" not in record
+        assert saved["bad_ecg"]["edit_history"][0]["added"] == [bad], "the change is the stretch's"
         # The gap across the bad stretch isn't flagged.
         with QUIET(io.StringIO()):
             flags = check_interval_regularity({"ecg": saved["ecg"], "bad_ecg": saved["bad_ecg"]},
                                               {"ecg": CHANNELS["ecg"], "bad_ecg": {"companion_of": "ecg"}}, sfreq)
         assert not [f for f in flags if abs(f[1] * sfreq - peaks[5]) < 5], flags
-        print("   OK: no row; label offered; blank start; peaks inside dropped on save and counted in the summary; "
-              "gap across it not flagged")
+        print("   OK: no row; label offered; blank start; peaks inside saved in their own list and noted in the "
+              "summary, not warned about; gap across it not flagged")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _peaks_recording(key):
+    """
+    A made-up 20-second recording whose machine check pre-marks two stretches
+    on `key` ("ppg" or "ecg"): `two` over two of the machine's peak marks and
+    `one` over a third. Returns (df, sfreq, seeds, two, one, sidecar).
+    """
+    df, sfreq = generate_synthetic_demo(duration_sec=20, seed=2024)
+    seeds = [int(i) for i in np.flatnonzero(df[f"{key}_peaks"].to_numpy())]
+    two = [seeds[4] - 100, seeds[5] + 100]
+    one = [seeds[10] - 100, seeds[10] + 100]
+    by_reason = {"zero_run": [two, one], "bridged": [], "window_rule": []} if key == "ppg" else {"flat": [two, one]}
+    sidecar = {"Provenance": {"NumberOfSamples": len(df), "CTTiming": {}},
+               "MachineQC": {"Channels": {key: {"BadSegments": [two, one], "Rule": "r",
+                                                "SegmentsByReason": by_reason}}}}
+    return df, sfreq, seeds, two, one, sidecar
+
+
+def _review(df, sfreq, key, folder, sidecar=None, edit=None):
+    """
+    One Step 2 session on `key` as reviewer zz. `edit(raw)` stands in for what
+    the reviewer does in the viewer. Returns (peak marks on screen at opening,
+    bad stretches on screen at opening, text printed, the summary's lines).
+    """
+    shown, lines = {}, {}
+
+    def plot(self, *args, **kwargs):
+        marks = [(int(round(a["onset"] * sfreq)), int(round(a["duration"] * sfreq)), a["description"])
+                 for a in self.annotations]
+        shown["peaks"] = sorted(o for o, _d, desc in marks if desc == f"peak_{key}")
+        shown["bad"] = sorted([o, o + d] for o, d, desc in marks if desc == f"bad_{key}" and d > 0)
+        if edit:
+            edit(self)
+
+    def decide(heading, change_lines, warning_lines, n_changes, **kwargs):
+        lines.update(changes=list(change_lines), warnings=list(warning_lines), n_changes=n_changes,
+                     seed_lines=list(kwargs.get("seed_lines", [])))
+        return session_summary_gui.SessionDecision(session_summary_gui.SAVE, finished=True)
+
+    out = io.StringIO()
+    with patch.object(mne.io.RawArray, "plot", plot), \
+         patch.object(session_summary_gui, "show_session_summary", decide), QUIET(out):
+        run_stage_b(df, sfreq, {key: CHANNELS[key]}, "zz", folder, "t", "s", sidecar=sidecar, ppg_guide=False)
+    return shown.get("peaks"), shown.get("bad"), out.getvalue(), lines
+
+
+def _saved_review(folder):
+    with open(os.path.join(folder, "t_annotations_zz.json")) as f:
+        return json.load(f)
+
+
+def _delete_mark(raw, label, sample):
+    """The reviewer's right-click: deletes the one mark with this label that starts at this sample."""
+    sfreq = raw.info["sfreq"]
+    hits = [i for i, a in enumerate(raw.annotations)
+            if a["description"] == label and int(round(a["onset"] * sfreq)) == sample]
+    assert len(hits) == 1, (label, sample, hits)
+    raw.annotations.delete(hits)
+
+
+def _no_mark_changes(history):
+    return all((r["added"], r["removed"], r["moved"]) == ([], [], []) for r in history)
+
+
+def peaks_case_saved_untouched(key="ppg"):
+    """Plan cases 1 and 2 (7 for ECG): opened for the first time and saved with nothing changed."""
+    df, sfreq, seeds, two, one, sidecar = _peaks_recording(key)
+    tmp = tempfile.mkdtemp()
+    try:
+        peaks, bad, text, lines = _review(df, sfreq, key, tmp, sidecar)
+        assert peaks == seeds, "every machine mark is on screen, inside the pre-marked stretches too"
+        assert bad == [two, one], "the machine's stretches are pre-marked"
+        saved = _saved_review(tmp)
+        entry = saved["channels"][key]
+        inside = [seeds[4], seeds[5], seeds[10]]
+        assert saved["schema_version"] == 3
+        assert entry["indices_in_bad_stretches"] == inside
+        assert entry["indices"] == [s for s in seeds if s not in inside]
+        assert sorted(entry["indices"] + entry["indices_in_bad_stretches"]) == seeds, "together: the machine's column"
+        assert len(entry["edit_history"]) == 1 and _no_mark_changes(entry["edit_history"]), entry["edit_history"]
+        assert not {"removed_in_bad_stretches", "seeds_left_out_in_bad_stretches"} & set(entry["edit_history"][0])
+        label = CHANNELS[key]["label"]
+        note = "has 3 peak mark(s) inside your bad stretches; they are saved too"
+        assert any(line.startswith(f"{label} ") and note in line for line in lines["seed_lines"]), lines
+        assert not any("inside your bad stretches" in w for w in lines["warnings"]), lines["warnings"]
+        return df, sfreq, seeds, two, one, sidecar
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def peaks_case_reopened_unchanged(key="ppg"):
+    """Plan case 6: saved, opened again, saved with no change."""
+    df, sfreq, seeds, two, one, sidecar = _peaks_recording(key)
+    tmp = tempfile.mkdtemp()
+    try:
+        _review(df, sfreq, key, tmp, sidecar)
+        first = _saved_review(tmp)["channels"]
+        peaks, bad, text, _lines = _review(df, sfreq, key, tmp, sidecar)
+        assert peaks == seeds and bad == [two, one], "both lists come back as ordinary marks"
+        assert f"{len(seeds)} point annotation(s)" in text, "the resume line counts both lists"
+        assert "No changes this session" in text, text[-600:]
+        again = _saved_review(tmp)["channels"]
+        for name in ("indices", "indices_in_bad_stretches"):
+            assert again[key][name] == first[key][name], name
+        assert again[f"bad_{key}"]["bad_segments"] == first[f"bad_{key}"]["bad_segments"] == [two, one]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def peaks_case_edits(key="ppg"):
+    """Plan cases 3, 4 and 5 (7 for ECG): a stretch removed; one narrowed and widened; a mark inside removed."""
+    df, sfreq, seeds, two, one, sidecar = _peaks_recording(key)
+    bad_label, peak_label = f"bad_{key}", f"peak_{key}"
+    tmp = tempfile.mkdtemp()
+    try:
+        _review(df, sfreq, key, tmp, sidecar)
+
+        # 3. The reviewer removes the stretch over one mark: the mark is then in "indices".
+        _review(df, sfreq, key, tmp, sidecar, edit=lambda raw: _delete_mark(raw, bad_label, one[0]))
+        ch = _saved_review(tmp)["channels"]
+        assert ch[key]["indices_in_bad_stretches"] == [seeds[4], seeds[5]] and seeds[10] in ch[key]["indices"]
+        assert sorted(ch[key]["indices"] + ch[key]["indices_in_bad_stretches"]) == seeds, "no mark lost or added"
+        assert _no_mark_changes(ch[key]["edit_history"]), "the history shows no mark added or removed"
+        last = ch[bad_label]["edit_history"][-1]
+        assert last["removed"] == [one] and last["added"] == [], "the change recorded is the stretch's"
+
+        # 4. The other stretch is redrawn one beat earlier: it lets go of one mark and takes in another.
+        moved = [seeds[3] - 100, seeds[4] + 100]
+
+        def redraw(raw):
+            _delete_mark(raw, bad_label, two[0])
+            raw.annotations.append(moved[0] / sfreq, (moved[1] - moved[0]) / sfreq, bad_label)
+
+        peaks, bad, _text, _lines = _review(df, sfreq, key, tmp, sidecar, edit=redraw)
+        assert peaks == seeds and bad == [two], "opened again: every mark, and the stretch that was left"
+        ch = _saved_review(tmp)["channels"]
+        assert ch[key]["indices_in_bad_stretches"] == [seeds[3], seeds[4]] and seeds[5] in ch[key]["indices"]
+        assert sorted(ch[key]["indices"] + ch[key]["indices_in_bad_stretches"]) == seeds
+        assert _no_mark_changes(ch[key]["edit_history"]), "marks changed list; none was added or removed"
+        assert ch[bad_label]["edit_history"][-1]["added"] == [moved]
+        assert ch[bad_label]["edit_history"][-1]["removed"] == [two]
+
+        # 5. The reviewer deletes one mark inside the stretch: it is recorded as removed and is in neither list.
+        _review(df, sfreq, key, tmp, sidecar, edit=lambda raw: _delete_mark(raw, peak_label, seeds[4]))
+        ch = _saved_review(tmp)["channels"]
+        assert ch[key]["edit_history"][-1]["removed"] == [seeds[4]] and ch[key]["edit_history"][-1]["added"] == []
+        assert seeds[4] not in ch[key]["indices"] and ch[key]["indices_in_bad_stretches"] == [seeds[3]]
+        assert sorted(ch[key]["indices"] + ch[key]["indices_in_bad_stretches"]) == [s for s in seeds if s != seeds[4]]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_peaks_in_bad_stretches():
+    print("Peak marks inside bad stretches are kept, in a list of their own (HLU, 2026-12-31; plan of "
+          "2026-12-31 11:16, section H)...")
+    import study_profile
+    from annotation_io import load_saved_annotations
+    from channel_config import INSIDE_BAD_KEY, all_point_marks
+
+    # Cases 1 to 6, pulse.
+    df, sfreq, seeds, two, one, sidecar = peaks_case_saved_untouched("ppg")
+    peaks_case_reopened_unchanged("ppg")
+    peaks_case_edits("ppg")
+    print("   OK: PPG: every machine mark loaded; saved in two lists that together are the machine's column; a "
+          "stretch removed, redrawn, or a mark inside deleted is recorded as what the reviewer did; reopening "
+          "brings both lists back and reports no changes")
+
+    # Case 7: the same for ECG, in a study whose ECG bad stretches start from the machine's.
+    study_profile.activate(study_profile.StudyProfile(name="t", task="t", path="x", sha256="x",
+                                                      bad_ecg_from_machine_qc=True))
+    try:
+        peaks_case_saved_untouched("ecg")
+        peaks_case_reopened_unchanged("ecg")
+        peaks_case_edits("ecg")
+    finally:
+        study_profile.activate(study_profile.BUILT_IN)
+    print("   OK: ECG, with bad_ecg_from_machine_qc: the same")
+
+    tmp = tempfile.mkdtemp()
+    try:
+        # Case 8: the list is always there. With no bad stretch it is empty.
+        for key in ("ppg", "ecg"):
+            folder = os.path.join(tmp, f"none_{key}")
+            peaks, bad, _text, lines = _review(df, sfreq, key, folder)
+            entry = _saved_review(folder)["channels"][key]
+            assert bad == [] and entry[INSIDE_BAD_KEY] == [] and entry["indices"] == peaks, key
+            assert not any("inside your bad stretches" in line for line in lines["seed_lines"] + lines["changes"])
+        # The summary's module names the key by a literal of its own (it imports no project code).
+        assert session_summary_gui._INSIDE_BAD_KEY == INSIDE_BAD_KEY == "indices_in_bad_stretches"
+        assert all_point_marks({"indices": [5, 1], INSIDE_BAD_KEY: [3]}) == [1, 3, 5] and all_point_marks(None) == []
+        # A mark that only changes list is not a change to the marks.
+        moved_list = session_summary_gui.count_changes(
+            {"ppg": {"mode": "point", "indices": [1000, 2000], INSIDE_BAD_KEY: [3000]}},
+            {"ppg": {"mode": "point", "indices": [1000, 2000, 3000], INSIDE_BAD_KEY: []}}, {"ppg": CHANNELS["ppg"]}, 50)
+        assert moved_list["ppg"] == {"added": 0, "removed": 0, "moved": 0}, moved_list
+        print("   OK: the list is always written, empty with no bad stretch; a mark that changes list is no change")
+
+        # Case 10: a review saved under the earlier rule (no such list) is not continued, for PPG or ECG; a
+        # session on another channel of the same file goes on and carries the old entries forward unchanged.
+        folder = os.path.join(tmp, "old")
+        os.makedirs(folder)
+        path = os.path.join(folder, "t_annotations_zz.json")
+        ecg_seeds = [int(i) for i in np.flatnonzero(df["ecg_peaks"].to_numpy())]
+        old = {"schema_version": 2, "initials": "zz", "sampling_rate": sfreq, "channels": {
+            "ppg": {"mode": "point", "indices": [s for s in seeds if s not in (seeds[4], seeds[5], seeds[10])],
+                    "status": "complete"},
+            "bad_ppg": {"mode": "segment", "bad_segments": [two, one], "status": "complete"},
+            "ecg": {"mode": "point", "indices": ecg_seeds, "status": "complete"},
+            "bad_ecg": {"mode": "segment", "bad_segments": [], "status": "complete"}}}
+        with open(path, "w") as f:
+            json.dump(old, f, indent=2)
+        before = open(path, "rb").read()
+
+        def stops(key, label):
+            try:
+                _review(df, sfreq, key, folder, sidecar)
+            except SystemExit as e:
+                assert str(e) == (f"Your saved {label} review for this run was made with an earlier version of "
+                                  f"PEBBL, which left out the peak marks inside bad stretches. It can't be continued "
+                                  f"in this version. Nothing has been changed. Please tell the lab staff."), str(e)
+                return True
+            return False
+
+        assert stops("ppg", "PPG") and stops("ecg", "ECG")
+        assert open(path, "rb").read() == before and os.listdir(folder) == ["t_annotations_zz.json"], os.listdir(folder)
+        _review(df, sfreq, "eda", folder)
+        after = _saved_review(folder)
+        assert after["schema_version"] == 3 and "eda" in after["channels"]
+        for name in ("ppg", "bad_ppg", "ecg", "bad_ecg"):
+            assert after["channels"][name] == old["channels"][name], f"{name} is carried forward unchanged"
+        assert stops("ppg", "PPG") and stops("ecg", "ECG"), \
+            "the file's version number is now 3, and the old entries still stop: the marker is the entry's own"
+        print("   OK: an earlier-rule PPG or ECG review stops with a plain message and nothing written; an EDA "
+              "session on the same file goes on and keeps the old entries; they still stop afterwards")
+
+        # Case 12: a mark in the new list that lies outside the file stops the session.
+        folder = os.path.join(tmp, "outside")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "t_annotations_zz.json"), "w") as f:
+            json.dump({"schema_version": 3, "initials": "zz", "sampling_rate": sfreq, "channels": {
+                "ppg": {"mode": "point", "indices": [seeds[0]], INSIDE_BAD_KEY: [len(df) + 5],
+                        "status": "complete"}}}, f)
+        try:
+            load_saved_annotations(folder, "t", "zz", sfreq=sfreq, n_samples=len(df))
+            raise AssertionError("a mark outside the file was accepted")
+        except SystemExit as e:
+            assert "has 1 ppg mark(s) outside this file" in str(e), str(e)
+        try:
+            _review(df, sfreq, "ppg", folder, sidecar)
+            raise AssertionError("a mark outside the file was accepted in Step 2")
+        except SystemExit as e:
+            assert "has 1 ppg mark(s) outside this file" in str(e), str(e)
+        print("   OK: a mark in the new list outside the file stops the session")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -1259,7 +1589,7 @@ def test_ecg_guide_opt_in():
         with open(r.saved_path) as f:
             assert json.load(f)["channels"]["ecg"]["guide_shown"] is False
         # Step 3 default: the same.
-        a = {"ecg": {"mode": "point", "indices": [1000, 2000], "status": "complete"}}
+        a = {"ecg": {"mode": "point", "indices": [1000, 2000], "indices_in_bad_stretches": [], "status": "complete"}}
         seen3, out3 = {}, io.StringIO()
         with patch.object(mne.io.RawArray, "plot", lambda self, *a, **k: seen3.setdefault("names", list(self.ch_names))), \
              QUIET(out3):
@@ -1380,6 +1710,7 @@ if __name__ == "__main__":
     test_guide_rows_2026_09_27()
     test_bad_ecg_channel()
     test_bad_ppg_channel()
+    test_peaks_in_bad_stretches()
     test_run8_review_fixes()
     test_run8_decisions()
     test_consultation_formats()

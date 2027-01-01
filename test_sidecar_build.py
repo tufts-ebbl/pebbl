@@ -78,7 +78,7 @@ def test_reconciled_merge():
         assert set(final["channels"]) == {"ecg", "ppg"}, final["channels"].keys()
         assert final["channels"]["ecg"] == ecg_saved, "the ECG reconciliation must be carried forward unchanged"
         assert final["channels"]["ecg"]["reconciled_by"] == "hl" and final["channels"]["ppg"]["reconciled_by"] == "xy"
-        assert set(final["agreement"]) == {"ecg", "ppg"} and final["schema_version"] == 2
+        assert set(final["agreement"]) == {"ecg", "ppg"} and final["schema_version"] == 3
         assert "Carrying forward" in out.getvalue()
         print("   OK: both channels present, ECG entry identical, per-channel reconciler recorded")
     finally:
@@ -378,13 +378,13 @@ def test_checkpoint1_fixes():
         print("   OK: segment end exclusive; v1 attribution backfilled; old RSP consensus kept as legacy")
 
         # SD-1 / S3-1: Step 3 saves when the result differs from the saved reconciliation, even with 0 edits.
-        a = {"ecg": {"mode": "point", "indices": [1000, 2000], "status": "complete"}}
-        b = {"ecg": {"mode": "point", "indices": [1000, 2000], "status": "complete"}}
+        a = {"ecg": {"mode": "point", "indices": [1000, 2000], "indices_in_bad_stretches": [], "status": "complete"}}
+        b = {"ecg": {"mode": "point", "indices": [1000, 2000], "indices_in_bad_stretches": [], "status": "complete"}}
         rdir = os.path.join(tmp, "rec")
         with patch.object(mne.io.RawArray, "plot", return_value=None), QUIET(io.StringIO()):
             r1 = run_stage_c(df, sfreq, {"ecg": CHANNELS["ecg"]}, rdir, "t", "src", a, b, "aa", "bb", reconciler="hl")
-            a2 = {"ecg": {"mode": "point", "indices": [1000, 2000, 3000], "status": "complete"}}
-            b2 = {"ecg": {"mode": "point", "indices": [1000, 2000, 3000], "status": "complete"}}
+            a2 = {"ecg": {"mode": "point", "indices": [1000, 2000, 3000], "indices_in_bad_stretches": [], "status": "complete"}}
+            b2 = {"ecg": {"mode": "point", "indices": [1000, 2000, 3000], "indices_in_bad_stretches": [], "status": "complete"}}
             r2 = run_stage_c(df, sfreq, {"ecg": CHANNELS["ecg"]}, rdir, "t", "src", a2, b2, "aa", "bb", reconciler="hl")
             r3 = run_stage_c(df, sfreq, {"ecg": CHANNELS["ecg"]}, rdir, "t", "src", a2, b2, "aa", "bb", reconciler="hl")
         with open(os.path.join(rdir, "t_annotations_reconciled.json")) as f:
@@ -402,7 +402,7 @@ def test_checkpoint1_fixes():
             seen["warnings"] = warning_lines
             return session_summary_gui.SessionDecision(session_summary_gui.DISCARD)
 
-        b_unfinished = {"ecg": {"mode": "point", "indices": [1000, 2000], "status": "in_progress"}}
+        b_unfinished = {"ecg": {"mode": "point", "indices": [1000, 2000], "indices_in_bad_stretches": [], "status": "in_progress"}}
         with patch.object(mne.io.RawArray, "plot", plot), \
              patch.object(session_summary_gui, "show_session_summary", summary), QUIET(io.StringIO()):
             run_stage_c(df, sfreq, {"ecg": CHANNELS["ecg"]}, os.path.join(tmp, "rec2"), "t", "src", a, b_unfinished,

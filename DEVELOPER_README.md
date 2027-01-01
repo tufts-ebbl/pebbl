@@ -886,12 +886,15 @@ physioProcess computes them later from your corrected peaks.
   - **The machine's dropouts start already marked** (its widened stretches,
     0.6 s past each dropout). Delete a marked stretch if the pulse there is
     fine, or shrink it.
-  - **Bad stretches never keep peaks.** Automated peaks inside a pre-marked
-    stretch aren't loaded, which includes the ones physioProcess sometimes
-    fills in by interpolation. Peaks inside a stretch you mark are left out
-    when you save; the summary tells you how many. So you don't delete peaks
-    in a bad stretch by hand. If you delete a stretch, add any real peaks
-    back yourself.
+  - **Marks inside bad stretches are kept** (HLU, 2026-12-31; from
+    2026-09-27 until then "bad stretches never keep peaks"). Every automated
+    peak is loaded, inside pre-marked stretches too, which includes the ones
+    physioProcess sometimes fills in by interpolation. On save the marks
+    inside the final stretches go to `indices_in_bad_stretches` and the rest
+    to `indices`, so the analysis decides what to do with them; the summary
+    notes how many are inside. Correct the marks inside a stretch where you
+    can see the beats; where you can't, leave them. If you delete a stretch,
+    its marks stay.
   - **The gap check knows about bad stretches.** A long gap across a bad
     stretch isn't flagged. A long gap with no bad stretch still is: mark it
     bad if the signal there is unusable, or add the missed peak.
@@ -1496,14 +1499,15 @@ has `sub-001_ses-run1_task-sdi_annotations_hlu.log` beside it.
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "coordinate_space": "tsv row index at sampling_rate (row 0 = the file's first row); point indices are rows; bad_segments are [start, end)",
   "initials": "hlu",
   "timestamp": "2026-09-26 16:03:00",
   "source_file": "...",
   "sampling_rate": 1000,
   "channels": {
-    "ecg": {"mode": "point", "indices": [123, 456, ...], "snap_window_samples": 50, "status": "complete",
+    "ecg": {"mode": "point", "indices": [123, 456, ...], "indices_in_bad_stretches": [7001, 7790],
+            "snap_window_samples": 50, "status": "complete",
             "reviewed_span": [0, 742091], "guide_shown": true,
             "provenance": {"number_of_samples": 742091, "pipeline_commit": "715c747...", "signal_sha256": "9ac7...",
                            "signal_sha256_def": "physioprocess-column-sha256-v1"},
@@ -1531,7 +1535,15 @@ writes the session to `..._RESCUED_<YYYYMMDD_HHMMSS>.json` instead, so no work i
 
 Every reader relies only on `mode` / `indices` / `bad_segments` (sample
 positions at `sampling_rate`; segments are `[start, end)`), which are
-unchanged. The top-level `coordinate_space` states that convention in the
+unchanged. Version 3 (HLU, 2026-12-31) adds `indices_in_bad_stretches` to
+`ecg` and `ppg`: the peak marks inside the final `bad_ecg` / `bad_ppg`
+stretches, which versions 1 and 2 removed at saving. `indices` still holds
+the marks outside them, so a reader that uses only `indices` behaves as
+before. An `ecg` or `ppg` entry without the key was saved under the earlier
+rule, whatever the file's `schema_version` says (a file gathers channels
+saved in different sessions); PEBBL stops rather than continue or reconcile
+such an entry (`annotation_io.earlier_rule_entries`). The top-level
+`coordinate_space` states that convention in the
 file itself: tsv row indices at `sampling_rate`, row 0 the file's first row,
 point indices are rows, `bad_segments` are `[start, end)` (the same as the
 sidecar's `MachineQC`). Version 2 (2026-09-26) adds, per channel:
@@ -1572,14 +1584,17 @@ sidecar's `MachineQC`). Version 2 (2026-09-26) adds, per channel:
   machine check for ECG), or, with the profile setting
   `bad_ecg_from_machine_qc`, from `MachineQC.Channels.ecg`'s stretches
   (`channel_config.machine_qc_source`). Mark bad only
-  where R peaks can't be located; correct them wherever you can. `ecg` never
-  has peaks inside them; its provenance is the ecg column's
-  (`"column": "ecg"`). Not in Step 1.
+  where R peaks can't be located; correct them wherever you can. `ecg`'s
+  `indices` never has peaks inside them: those are saved in its
+  `indices_in_bad_stretches` (kept since 2026-12-31; removed before). Its
+  provenance is the ecg column's (`"column": "ecg"`). Not in Step 1.
 - `bad_ppg` (with `ppg`, since 2026-09-27): the PPG's bad stretches, machine
-  and RA combined, as a segment entry. `ppg` never has peaks inside them. Its
+  and RA combined, as a segment entry. `ppg`'s `indices` never has peaks
+  inside them: those are saved in its `indices_in_bad_stretches`. Its
   `provenance` is the ppg column's (`"column": "ppg"`). A PPG edit history
-  record may list `removed_in_bad_stretches` and
-  `seeds_left_out_in_bad_stretches`.
+  record saved before 2026-12-31 may list `removed_in_bad_stretches` and
+  `seeds_left_out_in_bad_stretches`; later records have neither, and count
+  changes over both lists.
 
 A reconciled file (`..._annotations_reconciled.json`, the file physioProcess
 reads) has the same per-channel `mode` / `indices` / `bad_segments` /

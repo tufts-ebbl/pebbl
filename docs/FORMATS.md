@@ -127,8 +127,8 @@ hold bad stretches.
 | `sbp`, `dbp` | segment | mmHg | MachineQC | |
 | `emg_cor`, `emg_zyg` | segment | | MachineQC's own entry, if any (else blank) | no detector in PEBBL |
 | `finger_temperature` | segment | | MachineQC's own entry, if any (else blank) | not collected in the original study |
-| `bad_ecg` | segment | | blank (MachineQC's `ecg` entry with the profile setting `bad_ecg_from_machine_qc`) | companion of `ecg`: stretches where R peaks can't be located; no peaks are kept inside |
-| `bad_ppg` | segment | | MachineQC's `ppg` entry | companion of `ppg`, same rule |
+| `bad_ecg` | segment | | blank (MachineQC's `ecg` entry with the profile setting `bad_ecg_from_machine_qc`) | companion of `ecg`: stretches where R peaks can't be located; the peak marks inside are saved in `ecg`'s `indices_in_bad_stretches` (section 5) |
+| `bad_ppg` | segment | | MachineQC's `ppg` entry | companion of `ppg`, same rule: the marks inside are saved in `ppg`'s `indices_in_bad_stretches` |
 | `event` | (read-only) | code | | shown under the reviewed signal; never saved |
 | `emg_cor_full` | (read-only) | `emg_cor`'s | | `emg_cor`'s column at full range, right under it whenever COR is reviewed; never saved (`channel_config.FULL_RANGE_CHANNELS`) |
 | `rsp_raw` | (raw row) | V | | the `rsp_raw` column, shown **in place of** `rsp` when the study profile's `raw_rows` lists it; marks drawn on it are `bad_rsp` and save under `rsp`; its size leaves out RSP's machine stretches for `rail` and `swing`, and it is cut at 2.5 times that size (`channel_config.RAW_ROWS`) |
@@ -149,7 +149,7 @@ ASCII (non-ASCII characters are escaped, e.g. `µS`).
 
 | Key | Value |
 |---|---|
-| `schema_version` | `2` (files without it are version 1) |
+| `schema_version` | `3` (files without it are version 1). Version 3 (2026-12-31) adds `indices_in_bad_stretches` to `ecg` and `ppg`, below. It is the version of PEBBL that last wrote the file. A file gathers channels saved in different sessions, so it does not say how each entry was saved: see `indices_in_bad_stretches` |
 | `coordinate_space` | the convention above, in words |
 | `initials` | the reviewer |
 | `timestamp` | `YYYY-MM-DD HH:MM:SS` |
@@ -163,7 +163,8 @@ ASCII (non-ASCII characters are escaped, e.g. `µS`).
 | Key | On | Value |
 |---|---|---|
 | `mode` | all | `"point"` or `"segment"` |
-| `indices` | point | sorted sample numbers of the peaks. A peak the reviewer drew is placed at the highest sample inside the box they drew; only if the box cut off the top of the wave does it climb to that top, at most 15 ms (`annotation_io.point_sample_from_annotation`) |
+| `indices` | point | sorted sample numbers of the peaks. For `ecg` and `ppg`: the peaks **outside** the reviewer's final bad stretches (`bad_ecg`, `bad_ppg`), in every version. A peak the reviewer drew is placed at the highest sample inside the box they drew; only if the box cut off the top of the wave does it climb to that top, at most 15 ms (`annotation_io.point_sample_from_annotation`) |
+| `indices_in_bad_stretches` | `ecg`, `ppg` | sorted sample numbers of the peak marks **inside** the reviewer's final bad stretches (`start <= sample < end`). With `indices` it is every mark the reviewer left on screen: nothing is removed at saving, so what to do with these marks is decided in the analysis. Every `ecg` and `ppg` entry saved by version 3 has it, empty when there are none. **An `ecg` or `ppg` entry without it was saved under the earlier rule**, which did not load the machine's marks inside pre-marked stretches and removed any mark inside a bad stretch at saving. PEBBL does not continue or reconcile such an entry: it stops with a message (`annotation_io.earlier_rule_entries`) |
 | `snap_window_samples` | point | samples in 50 ms |
 | `bad_segments` | segment | sorted `[start, end)` pairs (overlaps are not merged) |
 | `status` | all reviewed this session, companions included | `"complete"` or `"in_progress"` |
@@ -189,9 +190,15 @@ ASCII (non-ASCII characters are escaped, e.g. `µS`).
   source, a `"<column> column"`, or `"blank"`), and the changes: for point
   channels `added` and `removed` sample numbers and `moved` `[from, to]`
   pairs (matched one-to-one, closest first, within 50 ms); for segment
-  channels `added` and `removed` stretches. Optional: `guide_shown`, and on a
-  parent channel `removed_in_bad_stretches` and
-  `seeds_left_out_in_bad_stretches`.
+  channels `added` and `removed` stretches. For `ecg` and `ppg` the changes
+  are counted over both lists, `indices` and `indices_in_bad_stretches`: a
+  mark that only changes list because a bad stretch was drawn, moved or
+  removed is not an added or removed mark, and the stretch's own channel
+  records that change. Optional: `guide_shown`. Records saved before
+  2026-12-31 counted `indices` alone, and on a parent channel may list
+  `removed_in_bad_stretches` (marks removed because they were inside a bad
+  stretch at saving) and `seeds_left_out_in_bad_stretches` (the machine's
+  marks never loaded); later records have neither.
 - **Legacy entries.** A review made in an older mode is kept under
   `<channel>_points_legacy` (or `_segments_legacy`, or `_unknown_legacy`;
   numbered `_2`, `_3` if taken). PEBBL never reads them back.
@@ -206,9 +213,13 @@ next to it instead, and nothing is merged. Nothing is written when the
 reviewer discards, or when nothing changed.
 
 **Reopening a review** (`annotation_io.load_saved_annotations`) requires the
-same `sampling_rate`, whole-number `indices` in `[0, N)`, and `bad_segments`
-with `0 <= start < end <= N`; otherwise PEBBL stops with a message and
-changes nothing.
+same `sampling_rate`, whole-number `indices` and `indices_in_bad_stretches`
+in `[0, N)`, and `bad_segments` with `0 <= start < end <= N`; otherwise PEBBL
+stops with a message and changes nothing. Both lists come back on screen as
+ordinary marks. A session that reviews `ecg` or `ppg` also stops if that
+channel's saved entry has no `indices_in_bad_stretches` (saved under the
+earlier rule); a session on the file's other channels goes on and carries
+that entry forward unchanged.
 
 ## 6. Output: the reconciled file, `<stem>_annotations_reconciled.json`
 
@@ -224,6 +235,15 @@ section 5, with these differences:
   "only_<B>": [...]}`, the marks as they stood before reconciling. A final
   mark in none of them was added by the reconciler.
 - `edit_history` is a single record, `started_from` `"the two reviews (A, B)"`.
+- `ecg` and `ppg`: Step 3 shows every mark each reviewer left, from both of
+  their lists, matched once, so each beat has one mark wherever it lies. The
+  reconciled entry is split the same way as in section 5, by the
+  reconciler's final bad stretches, and `reviewer_origin` covers every mark
+  shown. A reviewer's `ecg` or `ppg` entry without `indices_in_bad_stretches`
+  is not reconciled: PEBBL stops and asks for that review to be redone.
+- `agreement` for `ecg` and `ppg` compares the reviewers' `indices`: the marks
+  outside each reviewer's own bad stretches. The marks inside them are not
+  counted.
 - Channels with a guide row add `guide_shown_by`:
   `{"adjudicator": ..., "<A>": ..., "<B>": ...}` (the reconciler's key keeps
   the role's old name).

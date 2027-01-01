@@ -60,6 +60,25 @@ def _match_pairs(indices_a, indices_b, tolerance_samples):
     return pairs
 
 
+# channel_config.INSIDE_BAD_KEY, as a literal: this module imports no project
+# code (test_ppg_build.py checks the two are the same).
+_INSIDE_BAD_KEY = "indices_in_bad_stretches"
+
+
+def _point_marks(output):
+    """
+    Every mark of a point entry: "indices" plus, for ecg and ppg, the marks
+    inside its bad stretches (HLU, 2026-12-31: kept in a list of their own).
+    Changes are counted over both, so a mark that only changes list because a
+    bad stretch was drawn, moved or removed is not an added or removed mark:
+    that change is the stretch's, and its own channel records it.
+    """
+    output = output or {}
+    marks = list(output.get("indices", []))
+    inside = output.get(_INSIDE_BAD_KEY)
+    return sorted(marks + list(inside)) if inside else marks
+
+
 def count_changes(baseline_outputs, final_outputs, channel_configs, tolerance_samples):
     """
     Compares the annotations a session started with (baseline_outputs) to
@@ -78,7 +97,7 @@ def count_changes(baseline_outputs, final_outputs, channel_configs, tolerance_sa
     for ch_key, final in final_outputs.items():
         base = baseline_outputs.get(ch_key, {})
         if final.get("mode") == "point":
-            before, after = list(base.get("indices", [])), list(final.get("indices", []))
+            before, after = _point_marks(base), _point_marks(final)
             if len(before) * len(after) > 4_000_000:
                 # Exhaustive pairing would be too slow for very long runs; a
                 # sorted two-pointer match gives the same answer for points
@@ -102,10 +121,12 @@ def edit_record(baseline_output, final_output, tolerance_samples):
     "edit_history" (ppg-plan §4c): point channels {"added": [...], "removed":
     [...], "moved": [[from, to], ...]} (a move = matched within tolerance but
     not identical); segment channels {"added": [[s, e], ...], "removed": [...]}.
+    Point channels are compared over every mark, outside and inside the bad
+    stretches (_point_marks()).
     """
     base = baseline_output or {}
     if final_output.get("mode") == "point":
-        before, after = list(base.get("indices", [])), list(final_output.get("indices", []))
+        before, after = _point_marks(base), _point_marks(final_output)
         pairs = (_sorted_match_pairs if len(before) * len(after) > 4_000_000 else _match_pairs)(
             before, after, tolerance_samples)
         matched_before = {a for a, _b in pairs}
