@@ -72,7 +72,9 @@ Notes:
   `microsiemens`, `arbitrary`, `mmHg`, `code`; `boolean` is skipped. They
   relabel the display only; PEBBL never rescales the data. One exception on
   screen: `emg_cor` (and `emg_zyg`) in `mV` is shown in µV, with the numbers
-  on screen multiplied by 1000. The data and saved files stay in mV.
+  on screen multiplied by 1000. The data and saved files stay in mV. A
+  saved review's `value_range` is in mV too (section 5); the opening text
+  and the tracking log give the range as shown, in µV.
 - **MachineQC** pre-marks bad stretches for every fresh segment channel
   that has an entry of its own in `MachineQC.Channels` (`emg_cor` included,
   when the pipeline checks it), PPG's stretches for its `bad_ppg`
@@ -169,7 +171,7 @@ ASCII (non-ASCII characters are escaped, e.g. `µS`).
 | `bad_segments` | segment | sorted `[start, end)` pairs (overlaps are not merged) |
 | `status` | all reviewed this session, companions included | `"complete"` or `"in_progress"` |
 | `reviewed_span` | all | `[0, N]`: the whole file |
-| `value_range` | segment channels with data | `{min, mean, max, unit}` of the signal on screen (for RSP shown as `rsp_raw`, of `rsp_raw`) |
+| `value_range` | segment channels with data | `{min, mean, max, unit}`: the column's own numbers with the column's own unit, from the sidecar's `Units` (for RSP shown as `rsp_raw`, `rsp_raw`'s numbers and unit). `emg_cor` in `mV` is saved in mV, not in the µV shown on screen; `unit` is `""` when the sidecar gives an EMG column no unit PEBBL knows. PEBBL never writes `"µV"` here: a `unit` of `"µV"` marks a review saved between 2026-11-12 and the fix of January 2027, and its numbers are in the column's own unit (mV) |
 | `seed` | segment channels pre-filled from MachineQC | `{source: "MachineQC", rule, segments, pipeline_commit[, by_reason][, not_shown]}`: what the reviewer started from; `not_shown` (`{reason: [[start, end], ...]}`) holds the machine stretches the profile's `hidden_machine_reasons` kept off the screen, which `segments` and `by_reason` then leave out |
 | `provenance` | when the recording has a sidecar | `{number_of_samples, pipeline_commit, signal_sha256, signal_sha256_def}`; companions add `column` (their parent's column); a channel shown as its raw row adds `raw_column` (e.g. `"rsp_raw"`) and `raw_signal_sha256` (that column's hash, same definition) |
 | `guide_shown` | ECG, SBP, DBP, RSP, EDA | true if the guide row was on screen in any saved session |
@@ -293,7 +295,7 @@ Written by `processing_log.append_processing_log_entry` in the data folder
 | `Step` | `claimed`; `created QRS template`; `<channels> reviewed -- finished` or `-- not finished`; `reconciled <A> vs <B> (<channels>) -- finished` or `-- not finished` |
 | `Notes` | the reviewer's comment (Step 3 adds the agreement text) |
 | `Timestamp` | `M/D/YYYY H:MM`, local time |
-| `Value_ranges` | for reviews: each channel's `LABEL: low-high unit (mean m)`, separated by `; ` |
+| `Value_ranges` | for reviews: each channel's `LABEL: low-high unit (mean m)`, separated by `; `: the numbers as the viewer showed them, with its label (`emg_cor` in µV, with `µ` written `u`). Rows written between 2026-11-12 and the fix of January 2027 give `emg_cor`'s mV numbers labelled `uV` |
 
 - Rows are written only for real data (not synthetic demos), and the review
   and reconciliation rows only when something was saved.

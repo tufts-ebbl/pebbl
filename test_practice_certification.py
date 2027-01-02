@@ -15,12 +15,26 @@ known in advance:
   5. the command-line scorer reads the run from the file name;
   6. the tool's interval check flags the premature beat (so RAs look at it,
      and must keep it).
+Items 7 to 9 are described where they run. Key version 9 (2027-01-01; HLU's
+plan of 2026-12-26 and its amendment 1):
+ 10. the files have the real sdi files' thirteen columns; rsp_raw is the
+     planted belt; the rsp, ppg and sbp texts are the real files'; dbp keeps
+     its column and machine check but has no answers, and a review that
+     holds dbp is scored without it; a version-8 key is refused;
+ 11. under sdi's settings (breathing on rsp_raw, no diastolic) a breathing
+     session shows rsp_raw, saves under rsp, cuts off no planted case and
+     stops if the column is missing; SBP opens; DBP is refused; a review that
+     follows the key passes with no diastolic line. Without those settings
+     the same files open as before;
+ 12. the three texts and the thirteen columns are those of a real sdi file
+     (sub-001 run 1's sidecar; needs the lab's real test data, testdata.py).
 
 Run with: annotate_env\\Scripts\\python.exe test_practice_certification.py
 """
 
 import contextlib
 import copy
+import gzip
 import io
 import json
 import os
@@ -33,11 +47,33 @@ import numpy as np
 
 import practice_certification as pc
 import session_summary_gui
+import study_profile
+import testdata
 from annotation_io import check_interval_regularity, run_stage_b
 from channel_config import CHANNELS, select_channels
 from physio_io import load_physio_tsv, read_sidecar, sidecar_path_for
 
 session_summary_gui.show_session_summary = session_summary_gui.headless_decision()
+
+# The texts RAs read in the real sdi files (physioProcess 3b1ca62, as its maintainer gave them on 2027-01-01):
+# the practice files carry them word for word.
+REAL_TEXTS = {
+    "rsp": ("Breathing belt around the participant's torso. Review it on rsp_raw, the belt as recorded; the "
+            "filtered copy is for analysis. Each rise and fall is one breath."),
+    "ppg": ("Finger pulse signal from the CareTaker, filtered to make each heartbeat's pulse easy to see. Each "
+            "pulse should have one mark, on its top. Leave a mark that is already on the top of its pulse, even if "
+            "the pulse has two humps and the mark is on the lower one. If a pulse has no mark, add one at its "
+            "tallest point. Where the CareTaker lost the signal or was not recording, the trace shows slow, smooth "
+            "curves instead of pulses; these stretches are already marked as bad. This channel is empty if the "
+            "CareTaker recorded no pulse for this run."),
+    "sbp": ("Systolic (upper) blood pressure from the CareTaker finger cuff, one reading per heartbeat, so the "
+            "trace steps from value to value. Gaps where the CareTaker had no reading are blank and already marked "
+            "as bad, as are the rare implausible values. Your marks here count for diastolic (lower) blood "
+            "pressure too."),
+}
+# sdi's settings as HLU's master has them (pebbl-private studies/sdi.toml, 2027-01-01).
+SDI_SETTINGS = ('schema_version = 1\nname = "sdi"\ntask = "sdi"\nraw_rows = ["rsp_raw"]\n'
+                'channels = ["ecg", "rsp", "ppg", "eda", "sbp"]\n')
 
 
 def perfect(run_key):
@@ -72,7 +108,7 @@ def main():
             assert sidecar["Provenance"]["Practice"] is True and sidecar["Provenance"]["NumberOfSamples"] == len(df)
             assert df["sbp"].isna().any(), "blank no-reading stretches"
         run1 = key["runs"]["1"]
-        assert set(run1["channels"]) == {"ecg", "bad_ecg", "ppg", "bad_ppg", "rsp", "eda", "sbp", "dbp"}
+        assert set(run1["channels"]) == {"ecg", "bad_ecg", "ppg", "bad_ppg", "rsp", "eda", "sbp"}
         assert any(len(a) > 1 for a in run1["channels"]["ppg"]["accept"]), "some pulses have two crests"
         print(f"   OK: runs 1 and 2; ECG beats {[len(key['runs'][r]['channels']['ecg']['true_peaks']) for r in pc.RUNS]}")
 
@@ -104,10 +140,11 @@ def main():
         assert "the weak, odd pulse" not in text, "key 8: the small pulse after the premature beat is a pulse"
         assert "OK   the small pulse after the premature beat: a real pulse, keep its mark" in text, \
             "the machine's seed marks it, so the untouched review keeps it"
-        for ch in ("ecg", "bad_ecg", "ppg", "rsp", "eda", "sbp", "dbp"):
+        for ch in ("ecg", "bad_ecg", "ppg", "rsp", "eda", "sbp"):
             assert results[ch] is False, (ch, text)
+        assert "dbp" in untouched["channels"] and "dbp" not in results and "DBP" not in text, "dbp is never scored"
         assert "extra mark(s) where there's no heartbeat" in text and "with no mark within 20 ms" in text, text
-        for ch in ("rsp", "eda", "sbp", "dbp"):
+        for ch in ("rsp", "eda", "sbp"):
             missed = run1["channels"][ch]["machine_qc"]["missed"]
             assert f"FIX  {missed}" in text, (ch, missed)
         assert "the machine's mark on shallow breathing (flagged by mistake)" in text, text
@@ -231,6 +268,117 @@ def main():
             "marking it bad_ppg instead of giving it a peak fails PPG: it's a pulse to keep"
         print("   OK: the small pulse is a pulse to keep (unmarked, or marked bad_ppg instead, fails PPG); 1.9 s "
               "around the dropout passes, 4.5 s doesn't")
+
+        print("10. Key version 9: the real sdi files' thirteen columns; rsp_raw is the planted belt; the rsp, ppg "
+              "and sbp texts are the real files'; dbp keeps its column and machine check but has no answers; a "
+              "version-8 key is refused...")
+        assert pc.KEY_VERSION == 9 and pc.KEY_VERSIONS == {"sdi": 9, "urglab": 4}
+        assert pc.COLUMNS == ["ecg", "rsp", "ppg", "eda", "sbp", "dbp", "ecg_peaks", "rsp_peaks", "ppg_peaks",
+                              "eda_peaks", "event", "rsp_raw", "ppg_raw"]
+        for run, run_tsv in zip(pc.RUNS, written):
+            with gzip.open(run_tsv, "rt") as f:
+                assert len(f.readline().rstrip("\n").split("\t")) == 13, "thirteen fields in the first row"
+            frame, _ = load_physio_tsv(run_tsv)
+            meta = read_sidecar(sidecar_path_for(run_tsv))
+            assert meta["Columns"] == pc.COLUMNS
+            assert frame["rsp_raw"].notna().all() and np.array_equal(frame["rsp_raw"].to_numpy(),
+                                                                      frame["rsp"].to_numpy()), "the belt as made"
+            assert meta["rsp_raw"]["Units"] == meta["rsp"]["Units"] == "V"
+            assert meta["ppg_raw"]["Units"] == "arbitrary" and frame["ppg_raw"].notna().all()
+            assert not np.array_equal(frame["ppg_raw"].to_numpy(), frame["ppg"].to_numpy()), "before the band-pass"
+            assert "dbp" not in key["runs"][run]["channels"], "no diastolic answers"
+            assert frame["dbp"].notna().any() and meta["MachineQC"]["Channels"]["dbp"]["BadSegments"], \
+                "dbp stays in the files, with its machine check"
+            assert {ch: meta[ch]["Description"] for ch in REAL_TEXTS} == REAL_TEXTS
+        ok, results, lines = pc.score_run(dict(key, version=8), perfect(run1), "1")
+        assert not ok and results == {} and "(version 8)" in lines[0] and "(version 9)" in lines[0] \
+            and "make the practice folder again" in lines[0], lines
+        sub = perfect(run1)
+        sub["channels"]["dbp"] = {"mode": "segment", "bad_segments": [[1000, 2000]]}  # e.g. a review from key 8
+        ok, results, lines = pc.score_run(key, sub, "1")
+        assert ok and "dbp" not in results and "DBP" not in "\n".join(lines), lines
+        ok, results, lines = pc.score_run(key, sub, "1", ["sbp", "dbp"])
+        assert ok and results == {"sbp": True} and "DBP: NOT SCORED (this practice has no answers for it)" in lines
+        ok, results, lines = pc.score_run(key, sub, "1", ["dbp"])
+        assert not ok and results == {} and "DBP: NOT SCORED (this practice has no answers for it)" in lines, lines
+        print("   OK")
+
+        print("11. Under sdi's settings (breathing on rsp_raw, no diastolic): RSP shows rsp_raw and saves under rsp; "
+              "no planted case is cut off; a file without the column stops; SBP opens; DBP is refused; a review "
+              "that follows the key passes with no diastolic line. Without them, as before...")
+        seen = {}
+
+        def capture(self, *args, **kwargs):
+            seen["rows"] = list(self.ch_names)
+            seen["scalings"] = dict(kwargs["scalings"])
+            seen["rsp_raw"] = (self.get_data(picks=[self.ch_names.index("rsp_raw")])[0].copy()
+                               if "rsp_raw" in self.ch_names else None)
+
+        def step2(frame, channels, folder, run, tsv_path, meta):
+            """One Step 2 session (viewer mocked): what it printed and the channels it saved."""
+            with patch.object(mne.io.RawArray, "plot", capture), contextlib.redirect_stdout(io.StringIO()) as out:
+                result = run_stage_b(frame, sfreq, channels, "zz", os.path.join(tmp, folder),
+                                     f"sub-990_ses-run{run}_task-sdi", "practice", sidecar=meta, tsv_path=tsv_path)
+            with open(result.saved_path) as f:
+                return out.getvalue(), json.load(f)["channels"]
+
+        _text, saved = step2(df, select_channels(["rsp"]), "as_before", "1", tsv, sidecar)
+        assert "rsp" in seen["rows"] and "rsp_raw" not in seen["rows"], seen["rows"]
+        assert "raw_column" not in saved["rsp"]["provenance"], "without the setting the extra column is ignored"
+        settings = os.path.join(tmp, study_profile.PROFILE_FILE)
+        with open(settings, "w", encoding="utf-8") as f:
+            f.write(SDI_SETTINGS)
+        study_profile.activate(study_profile.read_profile(settings))
+        try:
+            assert set(select_channels(None)) == {"ecg", "rsp", "eda", "sbp"}, "what sdi reviews, PPG on its own"
+            try:
+                select_channels(["dbp"])
+                raise AssertionError("a session asked for dbp must stop")
+            except SystemExit as e:
+                assert "This study (sdi) doesn't review DBP" in str(e), str(e)
+            sizes = []
+            for run, run_tsv in zip(pc.RUNS, written):
+                frame, _ = load_physio_tsv(run_tsv)
+                meta = read_sidecar(sidecar_path_for(run_tsv))
+                text, saved = step2(frame, select_channels(["rsp"]), "sdi_settings", run, run_tsv, meta)
+                assert "rsp_raw" in seen["rows"] and "rsp" not in seen["rows"], seen["rows"]
+                assert f"RSP: {REAL_TEXTS['rsp']}" in text, "rsp's text is the one printed"
+                assert saved["rsp"]["provenance"]["raw_column"] == "rsp_raw"
+                assert len(saved["rsp"]["provenance"]["raw_signal_sha256"]) == 64
+                assert saved["rsp"]["bad_segments"] == meta["MachineQC"]["Channels"]["rsp"]["BadSegments"]
+                # The row is cut beyond 2.5 times its scale either side of its mean (channel_config.RAW_ROWS).
+                belt = frame["rsp_raw"].to_numpy()
+                limit = 2.5 * seen["scalings"]["seeg"]
+                reach = float(np.abs(belt - belt.mean()).max())
+                assert reach < limit and np.array_equal(seen["rsp_raw"], belt), (run, reach, limit)
+                sizes.append(f"run {run}: farthest point {reach:.3f} V from the mean, cut at {limit:.3f} V")
+                channels = pc.channels_to_score(list(select_channels(None)) + ["ppg"])
+                ok, results, lines = pc.score_run(key, perfect(key["runs"][run]), run, channels)
+                assert ok and set(results) == {"ecg", "bad_ecg", "rsp", "eda", "sbp", "ppg", "bad_ppg"}, lines
+                assert "DBP" not in "\n".join(lines), lines
+            _text, saved = step2(df, select_channels(["sbp"]), "sdi_settings_sbp", "1", tsv, sidecar)
+            assert "sbp" in saved and "sbp" in seen["rows"]
+            try:
+                step2(df.drop(columns=["rsp_raw"]), select_channels(["rsp"]), "no_raw_row", "1", tsv, sidecar)
+                raise AssertionError("a breathing review of a file without rsp_raw must stop")
+            except SystemExit as e:
+                assert "has no rsp_raw column" in str(e), str(e)
+        finally:
+            study_profile.activate(study_profile.BUILT_IN)
+        print(f"   OK: {'; '.join(sizes)}")
+
+        print("12. The rsp, ppg and sbp texts and the thirteen columns are a real sdi file's own (sub-001 run 1)...")
+        real_tsv = testdata.path("sub-001_ses-run1_task-sdi_physio.tsv.gz")
+        if os.path.exists(real_tsv):
+            with open(real_tsv.replace("_physio.tsv.gz", "_physio.json"), encoding="utf-8-sig") as f:
+                real = json.load(f)
+            differ = {ch: (real.get(ch) or {}).get("Description") for ch, text in REAL_TEXTS.items()
+                      if (real.get(ch) or {}).get("Description") != text}
+            assert not differ, differ
+            assert real["Columns"] == pc.COLUMNS, real["Columns"]
+            print("   OK: word for word, and the same columns in the same order")
+        else:
+            testdata.skip("12. the real sdi files' rsp, ppg and sbp texts and columns")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("\nALL PRACTICE CERTIFICATION TESTS PASSED.")

@@ -36,8 +36,8 @@ from channel_config import (COMPANION_CHANNELS, FULL_RANGE_CHANNELS, FULL_RANGE_
 from physio_io import (
     apply_unit_labels,
     build_raw,
+    channel_value_ranges,
     clamp_display_rows,
-    compute_channel_value_ranges,
     compute_scalings,
     format_channel_value_ranges,
     hide_machine_reasons,
@@ -1767,11 +1767,11 @@ def run_stage_b(df, sfreq, channel_configs, initials, out_dir, file_stem, source
               f"stretches pre-marked (its automatic quality check). Leave them: they count in the analysis whatever "
               f"you do. Drag to add any it missed.")
     if prefilled:
-        units_by_key = {k: mne.defaults.DEFAULTS["units"].get(cfg["mne_type"], "")
-                        for k, cfg in full_channel_configs.items()}
+        # The over-90% warning quotes the range as the viewer shows it (numbers and label from one source).
+        _stored, shown_ranges = channel_value_ranges(df, full_channel_configs, sidecar)
         for line in machine_qc_notes(machine_qc, list(machine_qc), len(df), sfreq, labels_by_key,
-                                     value_ranges=compute_channel_value_ranges(df, full_channel_configs),
-                                     units=units_by_key, keep=kept_by_study):
+                                     value_ranges={k: v[:3] for k, v in shown_ranges.items()},
+                                     units={k: v[3] for k, v in shown_ranges.items()}, keep=kept_by_study):
             print(f"     {line}")
     if blank:
         print(f" - {'/'.join(blank)} start blank. Drag to mark bad/artifact spans.")
@@ -1789,7 +1789,7 @@ def run_stage_b(df, sfreq, channel_configs, initials, out_dir, file_stem, source
     for line in full_range_banner_lines(full_channel_configs) + raw_row_banner_lines(full_channel_configs, sidecar):
         print(f" - {line}")
     value_range_lines = format_channel_value_ranges(
-        compute_channel_value_ranges(df, full_channel_configs), full_channel_configs
+        channel_value_ranges(df, full_channel_configs, sidecar)[1], full_channel_configs
     )
     if value_range_lines:
         print(" - Real value ranges:")
@@ -1832,7 +1832,7 @@ def run_stage_b(df, sfreq, channel_configs, initials, out_dir, file_stem, source
                   order=np.arange(len(raw.ch_names)), **plot_kwargs)
 
     previous_status = {k: saved_channels.get(k, {}).get("status") for k in reviewed_keys}
-    value_ranges = compute_channel_value_ranges(df, full_channel_configs)
+    stored_ranges, _shown = channel_value_ranges(df, full_channel_configs, sidecar)
     tolerance = round(DEFAULT_SNAP_WINDOW_SEC * sfreq)
     with contextlib.redirect_stdout(io.StringIO()):
         session_baseline = export_annotations(raw, df, full_channel_configs, sfreq)
@@ -1843,9 +1843,10 @@ def run_stage_b(df, sfreq, channel_configs, initials, out_dir, file_stem, source
             previous = saved_channels.get(ch_key, {})
             # Each segment-mode channel's real min/mean/max, stored as numbers
             # for downstream scripts (audit §9.2); the log keeps a text copy.
-            if ch_key in value_ranges:
-                lo, mean, hi = value_ranges[ch_key]
-                unit = mne.defaults.DEFAULTS["units"].get(full_channel_configs[ch_key]["mne_type"], "")
+            # The column's own numbers with the column's own unit (an EMG
+            # column in mV: mV, never the screen's "µV"; physio_io.channel_value_ranges).
+            if ch_key in stored_ranges:
+                lo, mean, hi, unit = stored_ranges[ch_key]
                 outputs[ch_key]["value_range"] = {"min": lo, "mean": mean, "max": hi, "unit": unit}
             # What each segment channel started from, so RA-versus-machine
             # agreement can be computed later (sidecar plan Phase 2). A resumed

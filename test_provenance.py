@@ -5,13 +5,14 @@ definition shared with physioProcess (request R7; reference script
 physioProcess/phase_c_20260925/physioprocess_column-hash-reference_20260926.py):
 
   - known answers: sub-001 run 1's ecg, ppg and ppg_peaks hash to the
-    physioProcess maintainer's test vectors for the file from the sdi rewrite
-    HLU accepted on 2026-12-24 (b4df9a9: 1619b8ff0d30...14334,
-    e911c7658fac...3654c, 1f0579c29e51...43263, computed by the maintainer's
+    physioProcess maintainer's test vectors for the file from the sdi
+    re-make HLU accepted on 2027-01-01 (3b1ca62: 1619b8ff0d30...14334,
+    e911c7658fac...3654c, 97df1dfb7317...ced55, computed by the maintainer's
     reference script on its own copy and sent before this test was run on
-    the new file; before the rewrite, 1d74b15: ecg 9ac73527262d...4504e,
-    ppg 4ec43a9a88a6...2a893, ppg_peaks the same). Needs the lab's real test
-    data (testdata.py);
+    the new file; in the rewrite of 2026-12-24, b4df9a9: ecg and ppg the
+    same, ppg_peaks 1f0579c29e51...43263; before that, 1d74b15: ecg
+    9ac73527262d...4504e, ppg 4ec43a9a88a6...2a893). Needs the lab's real
+    test data (testdata.py);
   - known answers without real data: a synthetic file whose five columns
     hash to the values physioProcess's own reference script printed for the
     same bytes (2026-10-31), covering mixed CRLF/LF, empty fields, "1.0" vs
@@ -37,22 +38,24 @@ import testdata
 from provenance import channel_provenance, column_sha256, provenance_mismatch
 
 # The copy of sub-001 run 1 in test_input/run8/ (the folder name is
-# historical). Since 2026-12-24 it is the file from the sdi rewrite HLU
-# accepted that day (physioProcess b4df9a9, new ECG comb settings). The
-# vectors below are the physioProcess maintainer's, computed by its reference
-# script on its own copy and sent before this test was run on the new file
-# (physioprocess-column-sha256-v1). ecg is fixed too because the rewrite
-# changed ecg in every run, so an older copy can't pass; the pipeline commit
-# is fixed so a new data file next to an old sidecar can't pass either.
-# Before the rewrite (1d74b15, from 2026-10-03): ecg 9ac73527262d...4504e,
-# ppg 4ec43a9a88a6...2a893, ppg_peaks unchanged.
+# historical). Since 2027-01-01 it is the file from the sdi re-make HLU
+# accepted that day (physioProcess 3b1ca62: thirteen columns, with rsp_raw
+# and ppg_raw; pulse marks on the first hump). The vectors below are the
+# physioProcess maintainer's, computed by its reference script on its own
+# copy and sent on 2027-01-01 before this test was run on the new file
+# (physioprocess-column-sha256-v1). ecg and ppg are the values of the
+# rewrite of 2026-12-24 (b4df9a9), which the re-make left as they were;
+# ppg_peaks is new (it was 1f0579c29e51...43263). The pipeline commit is
+# fixed so that an older copy, or a new data file next to an old sidecar,
+# can't pass. Before the rewrite of 2026-12-24 (1d74b15, from 2026-10-03):
+# ecg 9ac73527262d...4504e, ppg 4ec43a9a88a6...2a893.
 SUB001 = testdata.path("sub-001_ses-run1_task-sdi_physio.tsv.gz")
 SUB001_VECTORS = {
     "ecg": "1619b8ff0d30ca907be2a011a1ab2b191496f67a87c0547ecb9bc2856d414334",
     "ppg": "e911c7658fac3eefb9f747ba1fd51e13652aa0158f66e36b4ba211bf1c03654c",
-    "ppg_peaks": "1f0579c29e5108cd524f171446dc7eca95859f00e7f6c8e11ecb246dfb443263",
+    "ppg_peaks": "97df1dfb731755a80382e2c459ffe1b899d471d9f1807a45dfaaaef21cdced55",
 }
-SUB001_PIPELINE_COMMIT = "b4df9a9db2388e5825c111590104392ea978f14e"
+SUB001_PIPELINE_COMMIT = "3b1ca627ce0d934fd53d4d087370418a9f76fdff"
 
 # A synthetic physio file (no header; 2 CRLF and 3 LF line endings) and the
 # hashes physioProcess's reference script printed for exactly these bytes:
@@ -85,12 +88,12 @@ def main():
         with open(SUB001.replace("_physio.tsv.gz", "_physio.json"), encoding="utf-8-sig") as f:
             sidecar = json.load(f)
         assert sidecar["Provenance"]["PipelineCommit"] == SUB001_PIPELINE_COMMIT, (
-            "the copy in test_input/run8/ isn't from the 2026-12-24 rewrite (see the comment above SUB001)",
+            "the copy in test_input/run8/ isn't from the 2027-01-01 re-make (see the comment above SUB001)",
             sidecar["Provenance"]["PipelineCommit"])
         hashes = column_sha256(SUB001, sidecar["Columns"], wanted=["ecg", "ppg", "ppg_peaks"])
         assert hashes["ecg"].startswith("1619b8ff0d30") and hashes["ecg"].endswith("14334"), hashes
         assert hashes["ppg"].startswith("e911c7658fac") and hashes["ppg"].endswith("3654c"), hashes
-        assert hashes["ppg_peaks"].startswith("1f0579c29e51") and hashes["ppg_peaks"].endswith("43263"), hashes
+        assert hashes["ppg_peaks"].startswith("97df1dfb7317") and hashes["ppg_peaks"].endswith("ced55"), hashes
         assert hashes == SUB001_VECTORS, hashes
         prov = channel_provenance(SUB001, sidecar, ["ppg"], 742091)
         assert prov["ppg"] == {"number_of_samples": 742091, "pipeline_commit": SUB001_PIPELINE_COMMIT,

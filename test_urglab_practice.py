@@ -3,13 +3,15 @@
 urglab certification practice (pebbl-private pebbl_urglab-practice-plan_20261101-2123.md,
 approved 2026-11-08 with its addendum A1-A8). Built in stages; this suite grows with it.
 
-  1. GOLDEN: sdi's practice files are byte-for-byte what they were before
-     urglab practice existed (seed 2024; SHA-256s recorded 2026-11-08 from
-     main 5fa347f, before any edit); its key is key version 8's (re-recorded
-     on purpose when HLU made the small pulse after the premature beat a
-     pulse to mark in both studies). A failure names the library versions the
-     hashes were recorded with, since a different neurokit2/numpy/scipy/pandas
-     can change them without any PEBBL change.
+  1. GOLDEN: sdi's practice files and key are byte-for-byte key version 9's
+     (seed 2024; re-recorded on purpose on 2027-01-01, when the files gained
+     rsp_raw and ppg_raw and the real files' texts, and the key lost its dbp
+     answers). With those two columns cut off, each file is still
+     byte-for-byte what it was before urglab practice existed (SHA-256s
+     recorded 2026-11-08 from main 5fa347f, before any edit). A failure
+     names the library versions the hashes were recorded with, since a
+     different neurokit2/numpy/scipy/pandas can change them without any
+     PEBBL change.
   2. The scorer reads both key shapes: sdi's (one participant, no "study")
      and urglab's (participants under "subjects", one key version per study).
      A wrong version or an unknown participant is reported, not scored.
@@ -55,17 +57,23 @@ from unittest.mock import patch
 import practice_certification as pc
 import study_profile
 
-# Recorded 2026-11-08 from pebbl-public main 5fa347f (practice_certification.py unchanged), make(seed=2024),
-# twice, with the same result: SHA-256 of each unzipped TSV, each sidecar's bytes, and the decoded key
-# (json.dumps(key, sort_keys=True)).
+# Key version 9, re-recorded on purpose on 2027-01-01 (HLU's plan of 2026-12-26 and its amendment 1) from
+# make(seed=2024), twice, with the same result: SHA-256 of each unzipped TSV, each sidecar's bytes, and the
+# decoded key (json.dumps(key, sort_keys=True)). Version 8's were: TSVs as in GOLDEN_SDI_FIRST_ELEVEN, sidecars
+# 9fe0365b...4144 and 8d57fab3...a170, key 0ab215da...4959 (version 7's key: fc65ee48...).
 GOLDEN_SDI = {
+    "sub-990_ses-run1_task-sdi_physio.tsv": "b619ce1016185b6dae437999e1cf46b627a9ee20c3d163e38f380f8f12d2223c",
+    "sub-990_ses-run1_task-sdi_physio.json": "bf737b8660bff6e0a10a687c7929427deee4ccda06e8e47931c1ba3af6a98297",
+    "sub-990_ses-run2_task-sdi_physio.tsv": "c7c838d972884abaff5abb99dfe4f4d9e765a24b37d9a44e5fe08a5ffafe15a6",
+    "sub-990_ses-run2_task-sdi_physio.json": "f1cac25e15f133d6f29541842e7ce219b3851038827527be5b800810486e3600",
+    "key": "70af95a00520c98ad677549ec7561775a5d28045314152d7925bb8a796c43b48",
+}
+# Each TSV with its last two columns (rsp_raw, ppg_raw; key version 9) cut off: the whole TSV as recorded on
+# 2026-11-08 from pebbl-public main 5fa347f (practice_certification.py unchanged), before urglab practice
+# existed. So version 9 changed no value in the eleven columns the files had before.
+GOLDEN_SDI_FIRST_ELEVEN = {
     "sub-990_ses-run1_task-sdi_physio.tsv": "6f263a4fa5f4f847b667c1d34272c8aed6f2e31ab6e98b707db4fb40e6f0d149",
-    "sub-990_ses-run1_task-sdi_physio.json": "9fe0365bde4c7899dbaa2a1e6a9cb27945c033f8355041c2ad498ec3423b4144",
     "sub-990_ses-run2_task-sdi_physio.tsv": "53e2ca32656b1ad41b9397d89a064f29a423e170e8f3628084678dff3e370755",
-    "sub-990_ses-run2_task-sdi_physio.json": "8d57fab3a897d9853acefe7eb5d961afff11e99e72ca2327bcb42d122229a170",
-    # Key version 8 (HLU, 2026-11-08: one bad_ppg guidance for sdi and urglab), re-recorded on purpose: only the
-    # key changed (version 7's key was fc65ee48...); the four file hashes above are still version 7's.
-    "key": "0ab215da626ea70446cd34f3fc1273ad47d175c92fbb5a8490b64570a8544959",
 }
 GOLDEN_VERSIONS = {"neurokit2": "0.2.13", "numpy": "2.4.6", "scipy": "1.17.1", "pandas": "2.3.3"}
 
@@ -83,6 +91,16 @@ def sdi_hashes(out_dir):
     key = pc.load_key(key_path)
     hashes["key"] = hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8")).hexdigest()
     return hashes
+
+
+def first_eleven_hash(tsv):
+    """SHA-256 of an unzipped practice TSV with every row cut to its first eleven fields, line ends kept."""
+    with gzip.open(tsv, "rb") as f:
+        data = f.read()
+    ending = b"\r\n" if data.endswith(b"\r\n") else b"\n"
+    rows = data.split(ending)[:-1]
+    assert all(row.count(b"\t") == 12 for row in rows), "thirteen fields in every row"
+    return hashlib.sha256(ending.join(b"\t".join(row.split(b"\t")[:11]) for row in rows) + ending).hexdigest()
 
 
 def library_versions():
@@ -132,13 +150,18 @@ def main():
             raise AssertionError(f"sdi practice changed: {changed}. Recorded with {GOLDEN_VERSIONS}; this "
                                  f"environment has {library_versions()}. If the versions differ, that alone can "
                                  f"explain it; if they match, an edit changed sdi's practice.")
+        for name, before in GOLDEN_SDI_FIRST_ELEVEN.items():
+            run_folder = name.split("_")[1]
+            tsv = os.path.join(tmp, "sdi_practice", "sub-990", run_folder, "beh", name + ".gz")
+            assert first_eleven_hash(tsv) == before, f"{name}: a value in the first eleven columns changed"
         plan = dict(pc.RUN_PLANS["1"], heart_rate=pc.RUN_PLANS["1"]["heart_rate"] + 1)
         with patch.dict(pc.RUN_PLANS, {"1": plan}):
             changed = sdi_hashes(os.path.join(tmp, "sdi_changed"))
         assert changed["sub-990_ses-run1_task-sdi_physio.tsv"] != GOLDEN_SDI["sub-990_ses-run1_task-sdi_physio.tsv"] \
             and changed["key"] != GOLDEN_SDI["key"], "negative control: a one-beat change must change the hashes"
         assert changed["sub-990_ses-run2_task-sdi_physio.tsv"] == GOLDEN_SDI["sub-990_ses-run2_task-sdi_physio.tsv"]
-        print("   OK: both runs' TSVs and sidecars, and the decoded key (and a one-beat change to run 1 is caught)")
+        print("   OK: both runs' TSVs and sidecars, and the decoded key (and a one-beat change to run 1 is caught); "
+              "the first eleven columns are as before key version 9")
 
         print("2. The scorer reads sdi keys as before and urglab keys by participant...")
         sdi_key = {"version": pc.KEY_VERSION, "subject": "990", "runs": {"1": {"n_samples": N, "channels": {

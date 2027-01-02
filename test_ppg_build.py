@@ -52,11 +52,12 @@ from reconcile import build_reconciliation_raw, export_reconciled, run_stage_c
 session_summary_gui.show_session_summary = session_summary_gui.headless_decision(finished=True)
 
 # sub-001 run 1 from the lab's local test data (see testdata.py): the copy in
-# test_input/run8/ (the folder name is historical). Since 2026-12-24 it is the
-# file from the sdi rewrite HLU accepted that day (physioProcess b4df9a9). Its
+# test_input/run8/ (the folder name is historical). Since 2027-01-01 it is the
+# file from the sdi re-make HLU accepted that day (physioProcess 3b1ca62). Its
 # ppg vector below is the physioProcess maintainer's, sent before this test
 # was run on the new file (physioprocess-column-sha256-v1; see
-# test_provenance.py). Before the rewrite (1d74b15): 4ec43a9a88a6...2a893.
+# test_provenance.py); it is the same as in the rewrite of 2026-12-24
+# (b4df9a9). Before that rewrite (1d74b15): 4ec43a9a88a6...2a893.
 SUB001 = testdata.path("sub-001_ses-run1_task-sdi_physio.tsv.gz")
 SUB001_PPG_SHA = "e911c7658fac3eefb9f747ba1fd51e13652aa0158f66e36b4ba211bf1c03654c"
 QUIET = contextlib.redirect_stdout
@@ -223,13 +224,19 @@ def test_ppg_checks():
         df, sfreq = load_physio_tsv(SUB001)
         seed = np.where(df["ppg_peaks"].to_numpy())[0]
         off = markers_off_top(df["ppg"].to_numpy(), seed, 50)
-        assert len(off) == 11, len(off)  # the ppg study's count (ppg-plan §3.1 #2)
-        # The crest test (+/-20 ms, 2026-10-04) flags the same 11 slope markers here.
+        # The crest test (+/-20 ms, 2026-10-04) flags none: since the sdi re-make of 2027-01-01 every machine
+        # mark is on a crest of its pulse (physioProcess's maintainer counted 0 of 112,714 across the study; in
+        # the files before it this run had 11 markers on a slope, the ppg study's count, ppg-plan §3.1 #2).
         from ppg_checks import CREST_WINDOW_SEC
-        assert markers_off_top(df["ppg"].to_numpy(), seed, round(CREST_WINDOW_SEC * sfreq)) == off
-        print(f"   OK: sub-001's machine seed has {len(off)} markers not on a crest of a pulse (same at +/-50 ms)")
+        on_slope = markers_off_top(df["ppg"].to_numpy(), seed, round(CREST_WINDOW_SEC * sfreq))
+        assert on_slope == [], on_slope
+        # Within +/-50 ms, 6 marks aren't the highest point (PEBBL's own count on this file, fixed here so a
+        # change is noticed): a mark on the first hump of a pulse whose second hump is taller and close.
+        assert len(off) == 6, len(off)
+        print(f"   OK: sub-001's machine seed has no marker off a crest of its pulse ({len(off)} aren't the highest "
+              f"point within +/-50 ms)")
     else:
-        testdata.skip("4b. sub-001 run 1's 11 PPG markers not on a crest")
+        testdata.skip("4b. sub-001 run 1's PPG markers, all on a crest")
     # Two crests 30 ms apart (the higher one later): a mark on either crest passes the crest test; the old
     # +/-50 ms rule flagged the lower one. A mark on the upstroke is caught by both.
     t = np.arange(1000) / 1000.0

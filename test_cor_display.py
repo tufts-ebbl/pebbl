@@ -25,6 +25,13 @@ row's edge and can't be told apart by height (the render check, HLU
      numbers on screen are multiplied by 1000. Step 3 now takes every row's
      unit, as Step 2 does; before, the full-range row kept MNE's default
      (µV, with numbers 1,000,000 times the file's).
+  7. A range's numbers and its unit come from one source (HLU's plan of
+     2026-12-26). Before, COR's range was saved, printed and logged as mV
+     numbers labelled "µV". The saved review holds the column's own numbers
+     with the column's own unit (mV, or "" when the file gives none PEBBL
+     knows; RSP shown as rsp_raw takes rsp_raw's); the opening text, the
+     over-90% warning and the tracking log hold the numbers as the viewer
+     shows them, with its label. An EDA range is as before.
 
 Run with: annotate_env\\Scripts\\python.exe test_cor_display.py
 """
@@ -43,10 +50,11 @@ import numpy as np
 import annotation_io
 import processing_log
 import session_summary_gui
+import study_profile
 from annotation_io import combine_with_reference_channels, run_stage_b
 from channel_config import CHANNELS, FULL_RANGE_CHANNELS, FULL_RANGE_TEXT
-from physio_io import (SIDECAR_UNIT_LABELS, build_raw, clamp_display_rows, compute_scalings, generate_synthetic_demo,
-                       sidecar_unit_labels)
+from physio_io import (SIDECAR_UNIT_LABELS, build_raw, channel_value_ranges, clamp_display_rows, compute_scalings,
+                       generate_synthetic_demo, sidecar_unit_labels, value_ranges_log_text)
 from reconcile import run_stage_c
 
 ORIGINAL = {k: dict(mne.defaults.DEFAULTS[k]) for k in ("units", "si_units", "scalings")}  # before any session
@@ -151,15 +159,15 @@ def main():
             for k in ("units", "si_units", "scalings"):
                 mne.defaults.DEFAULTS[k][t] = ORIGINAL[k][t]
 
-    def session(initials, without_row=False):
+    def session(initials, without_row=False, meta=None, channels=None, frame=None):
         out = io.StringIO()
         with patch.object(mne.io.RawArray, "plot", capture), \
              patch.object(processing_log, "LOCAL_SNAPSHOT_DIR", tmp), \
              patch.object(session_summary_gui, "show_session_summary", session_summary_gui.headless_decision()), \
              patch.object(annotation_io, "FULL_RANGE_CHANNELS", {} if without_row else FULL_RANGE_CHANNELS), \
              contextlib.redirect_stdout(out):
-            run_stage_b(df.copy(), sfreq, dict(reviewed), initials, tmp, "sub-999_ses-run1_task-planted", "planted",
-                        sidecar=sidecar)
+            run_stage_b((df if frame is None else frame).copy(), sfreq, dict(channels or reviewed), initials, tmp,
+                        "sub-999_ses-run1_task-planted", "planted", sidecar=sidecar if meta is None else meta)
         with open(os.path.join(tmp, f"sub-999_ses-run1_task-planted_annotations_{initials}.json")) as f:
             return out.getvalue(), json.load(f)["channels"]
 
@@ -210,6 +218,74 @@ def main():
         assert np.array_equal(df["emg_cor"].to_numpy(), cor), "the data stay in mV"
         print(f"   OK: emg_cor's scale bar reads {fine_bar_mv * 1000:.2f} µV (was {round(fine_bar_mv, 2)} mV); "
               f"quiet COR reads about {quiet_mv * 1000:.2f} µV (was {round(quiet_mv, 2)} mV)")
+
+        print("7. A range's numbers and its unit come from one source: the column's in the saved review, the "
+              "viewer's in the text and the tracking log...")
+        cor_label = CHANNELS["emg_cor"]["label"]
+        with_eda = {"ecg": CHANNELS["ecg"], "emg_cor": CHANNELS["emg_cor"], "eda": CHANNELS["eda"]}
+
+        def low_mean_high(frame, column):
+            values = frame[column].dropna()
+            return float(values.min()), float(values.mean()), float(values.max())
+
+        lo, mean, hi = low_mean_high(df, "emg_cor")
+        eda_lo, eda_mean, eda_hi = low_mean_high(df, "eda")
+
+        def unit_session(initials, cor_units, bad=(1000, 2000)):
+            """A Step 2 session on COR with the given sidecar Units; then the tracking log's text, as taken after it."""
+            meta = {"Provenance": {"NumberOfSamples": n}, "ecg": {"Units": "mV"}, "eda": {"Units": "microsiemens"},
+                    "MachineQC": {"Channels": {"emg_cor": {"BadSegments": [list(bad)], "Rule": "planted"}}}}
+            if cor_units:
+                meta["emg_cor"] = {"Units": cor_units}
+            mne_defaults_for(("emg", "eog"))
+            text, saved = session(initials, meta=meta, channels=with_eda)
+            _stored, shown = channel_value_ranges(df, with_eda, meta)
+            return text, saved, value_ranges_log_text(shown, with_eda)
+
+        # mV in the file: saved in mV; shown and logged as the screen has it, times 1000 with µV.
+        text, saved, log_text = unit_session("ccc", "mV")
+        assert saved["emg_cor"]["value_range"] == {"min": lo, "mean": mean, "max": hi, "unit": "mV"}, (
+            saved["emg_cor"]["value_range"])
+        in_uv = f"{cor_label}: {lo * 1000:.2f}-{hi * 1000:.2f} µV (mean {mean * 1000:.2f})"
+        assert f"     {in_uv}\n" in text.split("Real value ranges:")[1], text[-1500:]
+        assert in_uv.replace("µ", "u") in log_text.split("; ") and "µ" not in log_text, log_text
+        # Positive control: EDA's saved range and its line are what they were before this rule.
+        eda_line = f"EDA: {eda_lo:.2f}-{eda_hi:.2f} µS (mean {eda_mean:.2f})"
+        assert saved["eda"]["value_range"] == {"min": eda_lo, "mean": eda_mean, "max": eda_hi, "unit": "µS"}
+        assert f"     {eda_line}\n" in text and eda_line.replace("µ", "u") in log_text.split("; "), log_text
+        # V in the file: nothing is rescaled, so saved and shown agree.
+        text, saved, log_text = unit_session("ddd", "V")
+        in_v = f"{cor_label}: {lo:.2f}-{hi:.2f} V (mean {mean:.2f})"
+        assert saved["emg_cor"]["value_range"] == {"min": lo, "mean": mean, "max": hi, "unit": "V"}
+        assert f"     {in_v}\n" in text and in_v in log_text.split("; "), (text[-1500:], log_text)
+        # No Units in the file: the saved unit is unknown, never the screen's "µV".
+        _text, saved, _log = unit_session("eee", None)
+        assert saved["emg_cor"]["value_range"] == {"min": lo, "mean": mean, "max": hi, "unit": ""}, (
+            saved["emg_cor"]["value_range"])
+        # The over-90% warning (a study that doesn't keep the machine's COR stretches) quotes the shown range.
+        assert "emg_cor" not in study_profile.active().keep_machine_stretches
+        text, _saved, _log = unit_session("fff", "mV", bad=(0, int(0.95 * n)))
+        assert f"only ranges from {lo * 1000:.3g} to {hi * 1000:.3g} µV." in text, text[-3000:]
+        # RSP shown as rsp_raw: the saved range is rsp_raw's, with rsp_raw's unit, whatever rsp's is.
+        belt = df.copy()
+        belt["rsp_raw"] = belt["rsp"] * 1000.0 + 5.0
+        belt_meta = {"Provenance": {"NumberOfSamples": n}, "rsp": {"Units": "V"}, "rsp_raw": {"Units": "mV"},
+                     "MachineQC": {"Channels": {}}}
+        raw_lo, raw_mean, raw_hi = low_mean_high(belt, "rsp_raw")
+        study_profile.activate(study_profile.StudyProfile(name="raw-row", task="planted", path="test", sha256="test",
+                                                          raw_rows=["rsp_raw"]))
+        try:
+            text, saved = session("ggg", meta=belt_meta, channels={"rsp": CHANNELS["rsp"]}, frame=belt)
+        finally:
+            study_profile.activate(study_profile.BUILT_IN)
+            mne_defaults_for(("resp", "seeg"))
+        assert "rsp_raw" in seen["ch_names"] and "rsp" not in seen["ch_names"], seen["ch_names"]
+        assert saved["rsp"]["value_range"] == {"min": raw_lo, "mean": raw_mean, "max": raw_hi, "unit": "mV"}, (
+            saved["rsp"]["value_range"])
+        assert f"     {CHANNELS['rsp']['label']}: {raw_lo:.2f}-{raw_hi:.2f} mV (mean {raw_mean:.2f})\n" in text, (
+            text[-1500:])
+        print(f"   OK: saved {lo:.4f} to {hi:.4f} mV; shown and logged as {in_uv!r}; no Units saves ''; "
+              f"EDA unchanged ({eda_line!r}); rsp_raw's range saved in mV")
         mne_defaults_for(("emg", "eog"))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
