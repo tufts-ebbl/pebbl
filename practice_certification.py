@@ -37,7 +37,13 @@ The recordings (simulated, never participant data)
        (mark them).
   SBP/DBP  one reading per pulse, with blank no-reading stretches, BP inside
        the PPG dropout, a recalibration (held flat) and an implausible spike
-       (mark them all).
+       (mark them all). DBP is in the file with its machine check, as in
+       real files, but sdi doesn't review it (HLU, 2027-01-01), so from key
+       version 9 the key has no DBP answers and nothing about it is scored.
+  rsp_raw, ppg_raw  as in the real files of 2027-01-01. rsp_raw is the belt
+       as recorded, the row sdi's breathing is reviewed on (the study's
+       raw_rows setting); nothing filters the practice belt, so it equals
+       rsp. ppg_raw is the pulse before the band-pass; it is never shown.
   As on real files, ppg/rsp/eda/sbp/dbp start with a machine check (the
   sidecar's MachineQC) that is deliberately partly wrong: per channel it
   misses one artifact and falsely flags one clean stretch.
@@ -78,11 +84,15 @@ FS = 1000
 DURATION_SEC = 180
 PRACTICE_SUBJECT = "990"
 RUNS = ("1", "2")
-KEY_VERSION = 8  # 5 (2026-10-04): neurokit2 signals, runs 1 and 2, outcome scoring, key in the practice folder
+KEY_VERSION = 9  # 5 (2026-10-04): neurokit2 signals, runs 1 and 2, outcome scoring, key in the practice folder
 #                 6 (2026-10-05, HLU's practice run): a textbook PVC; RSP flat hold and real clipping are artifacts
 #                 7 (2026-10-05, HLU): the weak pulse after the PVC is a bad_ppg stretch to mark, not a pulse to keep
 #                 8 (2026-11-08, HLU: "I want sdi and urglab to follow the same bad_ppg guidance"): the weak pulse
 #                   after the PVC is a pulse to mark again; the signals are unchanged, only the key
+#                 9 (2027-01-01; HLU's plan of 2026-12-26 and its amendment 1): the files gain rsp_raw (the belt
+#                   as recorded, which sdi's breathing is now reviewed on) and ppg_raw, as the real files have;
+#                   the rsp, ppg and sbp texts are the real files'; the key has no dbp answers (sdi doesn't
+#                   review diastolic pressure). The other columns and every other answer are unchanged
 # One key version per study (HLU, 2026-11-08: "a change to a study's practice data bumps *that study's* key
 # version"). An sdi key has no "study" field, so its bytes don't change; urglab keys (practice_urglab.py) say
 # "study": "urglab" and hold several practice participants under "subjects".
@@ -113,20 +123,36 @@ PPG_HUMP_GAP = 0.12        # s between the early and the main systolic hump
 PPG_PULSE_DELAY = 0.30     # s from the R peak to the pulse's main hump
 PPG_MASK_DILATION = 600    # samples each side, as physioProcess widens zero runs
 
-COLUMNS = ["ecg", "rsp", "ppg", "eda", "sbp", "dbp", "ecg_peaks", "rsp_peaks", "ppg_peaks", "eda_peaks", "event"]
+# The real sdi files' thirteen columns, in their order (physioProcess 3b1ca62, 2027-01-01).
+COLUMNS = ["ecg", "rsp", "ppg", "eda", "sbp", "dbp", "ecg_peaks", "rsp_peaks", "ppg_peaks", "eda_peaks", "event",
+           "rsp_raw", "ppg_raw"]
+# Key channels an RA is scored on. dbp has a column and a machine check but no answers (key version 9).
+NOT_SCORED = ("dbp",)
 COLUMN_INFO = {
     "ecg": ("mV", "The heart's electrical signal (ECG), filtered to reduce scanner noise. Each tall, sharp spike is "
                   "one heartbeat. Stretches with heavy scanner noise can make beats hard to see."),
-    "rsp": ("V", "Breathing signal from the belt around the participant's torso. Each rise and fall is one breath."),
-    "ppg": ("arbitrary", "Finger pulse signal from the CareTaker. Where the CareTaker lost the signal, the trace shows "
-                         "slow, smooth curves instead of pulses."),
+    # rsp, ppg and sbp: the real files' texts, word for word (the sdi maintainer's, 2027-01-01). sbp's "already
+    # marked as bad" is not fully true here: the practice machine check is partly wrong on purpose (MachineQC Rule).
+    "rsp": ("V", "Breathing belt around the participant's torso. Review it on rsp_raw, the belt as recorded; the "
+                 "filtered copy is for analysis. Each rise and fall is one breath."),
+    "ppg": ("arbitrary", "Finger pulse signal from the CareTaker, filtered to make each heartbeat's pulse easy to "
+                         "see. Each pulse should have one mark, on its top. Leave a mark that is already on the top "
+                         "of its pulse, even if the pulse has two humps and the mark is on the lower one. If a pulse "
+                         "has no mark, add one at its tallest point. Where the CareTaker lost the signal or was not "
+                         "recording, the trace shows slow, smooth curves instead of pulses; these stretches are "
+                         "already marked as bad. This channel is empty if the CareTaker recorded no pulse for this "
+                         "run."),
     "eda": ("microsiemens", "Skin conductance (the sweat response). Rises lasting a few seconds are normal responses."),
-    "sbp": ("mmHg", "Systolic (upper) blood pressure from the CareTaker finger cuff, one reading per heartbeat. Gaps "
-                    "with no reading are blank."),
+    "sbp": ("mmHg", "Systolic (upper) blood pressure from the CareTaker finger cuff, one reading per heartbeat, so "
+                    "the trace steps from value to value. Gaps where the CareTaker had no reading are blank and "
+                    "already marked as bad, as are the rare implausible values. Your marks here count for diastolic "
+                    "(lower) blood pressure too."),
     "dbp": ("mmHg", "Diastolic (lower) blood pressure from the CareTaker finger cuff, one reading per heartbeat. Gaps "
                     "with no reading are blank."),
     "event": ("code", "Task phase at each moment: 0 = outside the task, 20 = baseline, 30 = reading, 40 = imagery, "
                       "50 = recovery, 65 = ratings."),
+    "rsp_raw": ("V", "The breathing belt as recorded, before any filter. Breathing is reviewed on this row."),
+    "ppg_raw": ("arbitrary", "The CareTaker finger pulse before filtering. Not reviewed."),
 }
 
 # Where things are planted, per run (seconds; lengths in seconds). Hand-placed
@@ -309,6 +335,7 @@ def _build_ppg(rng, plan, n, t, true_r, pvc_r):
     drop_lo = int((centers[kb] + 0.35) * FS)
     drop_hi = int((centers[kb + 2] - PPG_HUMP_GAP - 0.30) * FS)
     ppg[drop_lo:drop_hi] = 0.0
+    unfiltered = ppg.copy()  # the ppg_raw column: the pulse as made, zero through the dropout
     ppg = sosfiltfilt(butter(3, [0.5, 8.0], btype="bandpass", fs=FS, output="sos"), ppg)
 
     pulses = []  # (center index, top, acceptable crests)
@@ -341,7 +368,7 @@ def _build_ppg(rng, plan, n, t, true_r, pvc_r):
     arc = [i for i in range(drop_lo + 60, drop_hi - 60) if ppg[i] == ppg[i - 50:i + 51].max()]
     if arc:
         seed = sorted(set(seed) | {max(arc, key=lambda i: ppg[i])})  # a machine mark on the dropout's arc
-    return ppg, tops, accept, pvc_top, seed, (drop_lo, drop_hi), (weak_lo, weak_hi)
+    return ppg, tops, accept, pvc_top, seed, (drop_lo, drop_hi), (weak_lo, weak_hi), unfiltered
 
 
 def _taper(length, ease_sec=1.5):
@@ -499,7 +526,7 @@ def build_run(seed, run):
                        "traps": [{"type": "the premature (early) beat: real, keep its mark", "sample": int(pvc_r)}]}
     channels["bad_ecg"] = {"mode": "segment", "artifacts": ecg_art, "traps": []}
 
-    ppg, tops, accept, pvc_top, ppg_seed, dropout, _weak = _build_ppg(rng, plan, n, t, true_r, pvc_r)
+    ppg, tops, accept, pvc_top, ppg_seed, dropout, _weak, ppg_raw = _build_ppg(rng, plan, n, t, true_r, pvc_r)
     # Key version 8 (HLU, 2026-11-08: one bad_ppg guidance for sdi and urglab): the small pulse after the
     # premature beat is a pulse to mark, on its tallest bump; it's no longer a bad_ppg stretch.
     channels["ppg"] = {"mode": "point", "true_peaks": [int(x) for x in tops],
@@ -527,8 +554,15 @@ def build_run(seed, run):
         "ecg": ecg, "rsp": rsp, "ppg": ppg, "eda": eda, "sbp": sbp, "dbp": dbp,
         "ecg_peaks": _peaks_column(ecg_seed, n), "rsp_peaks": _peaks_column(rsp_peaks, n),
         "ppg_peaks": _peaks_column(ppg_seed, n), "eda_peaks": np.zeros(n, dtype=bool), "event": event,
+        # The belt as it is made above: nothing filters it, so rsp_raw and rsp are the same numbers, and the
+        # planted cases and their answers are the same on either row (plan of 2026-12-26, D7).
+        "rsp_raw": rsp, "ppg_raw": ppg_raw,
     })[COLUMNS]
     machine_qc = _plant_machine_qc(channels, plan, n, dropout)
+    # The machine check is planted from every channel's cases, dbp's included, so the files keep dbp's column and
+    # MachineQC entry as real files do. The key then drops the channels nobody is scored on.
+    for ch in NOT_SCORED:
+        del channels[ch]
     return df, {"n_samples": n, "channels": channels}, machine_qc
 
 
@@ -833,9 +867,11 @@ def score_run(key, submission, run, channels=None, subject=None):
                           f"{submission.get('initials', '?')}"]
     for ch in wanted:
         truth = run_key["channels"].get(ch)
-        if truth is None:
-            continue
         name = CHANNEL_NAMES.get(ch, ch)
+        if truth is None:
+            # Asked for, but this practice has no answers for it (sdi's diastolic pressure, from key version 9).
+            lines += ["", f"{name}: NOT SCORED (this practice has no answers for it)"]
+            continue
         if ch not in reviewed:
             results[ch] = False
             lines += ["", f"{name}: NOT REVIEWED (nothing saved for it)"]

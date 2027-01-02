@@ -820,6 +820,16 @@ the guide rows on or off (`channel_config.FULL_RANGE_CHANNELS`).
   and the saved files stay in mV. This is the one exception to "relabel,
   never rescale". "µV" is never a `SIDECAR_UNIT_LABELS` value, so it only
   ever labels this conversion.
+- **Ranges: numbers and unit from one source** (HLU's plan of 2026-12-26,
+  built 2027-01; `physio_io.channel_value_ranges`). The saved review's
+  `value_range` holds the column's own numbers with the column's own unit
+  (COR: mV; `""` when the sidecar gives an EMG column no unit PEBBL knows;
+  RSP shown as `rsp_raw`: `rsp_raw`'s). The opening text ("Real value
+  ranges"), the over-90% warning and the tracking log's `Value_ranges` hold
+  the numbers as the viewer shows them, with its label (COR: times 1000,
+  µV). From 2026-11-12 until this fix all four held COR's mV numbers
+  labelled µV. Reviews saved then are left as they are: a saved `unit` of
+  "µV" marks one, and its numbers are in mV.
 - **Step 3's units:** `reconcile.run_stage_c` passes every row on screen to
   `print_sidecar_banner`, as Step 2 does. Until 2026-11-12 it passed only the
   reviewed rows, so `emg_cor_full` kept MNE's default for `eog`: µV, with
@@ -827,7 +837,9 @@ the guide rows on or off (`channel_config.FULL_RANGE_CHANNELS`).
 - **Tests:** `test_cor_display.py`, on `fixtures/cor_planted_75-140s.npz`
   (physiopipe's planted COR; origin in `fixtures/README.md`). Item 6 checks
   the µV display in Step 2 and Step 3. It fails if Step 3 goes back to
-  passing only the reviewed rows.
+  passing only the reviewed rows. Item 7 checks the ranges' numbers and
+  units (mV, V, no unit, the over-90% warning, `rsp_raw`), with EDA's range
+  as a control.
 
 #### RSP as the belt as recorded (`rsp_raw`)
 
@@ -844,7 +856,7 @@ pebbl-private, `pebbl_rsp-raw-row-plan_20261108-1108.md`.
   session's channel configs (seeded, read and saved under its own name);
   `build_raw` just gives it no row, and `is_present` counts it present
   through `rsp_raw`. Its provenance adds `raw_column` and `raw_signal_sha256`,
-  checked on reopening, and its `value_range` is `rsp_raw`'s.
+  checked on reopening, and its `value_range` is `rsp_raw`'s (numbers and unit).
 - **Required:** a review of RSP on a file without the column (or all NaN)
   stops (`missing_raw_row_message`). sdi and the built-in settings are
   unchanged.
@@ -1323,11 +1335,14 @@ one side: `--compare-initials <trainee>,<your_own_initials>`.
 A simulated practice participant, **sub-990**, with **runs 1 and 2** (180 s
 each, every channel the real files have, built with neurokit2's
 simulators), deliberate mistakes in the machine's marks, real-but-odd
-"traps", and an **answer key** (the gold standard). Key version 8
-(2026-11-08: the small pulse after the premature beat is a pulse to mark,
-under one bad_ppg guidance for sdi and urglab; the files are unchanged
-from version 7, only the key); older practice folders and keys can't be scored by this
-version, so make a new folder.
+"traps", and an **answer key** (the gold standard). Key version 9
+(2027-01-01: the files have the real sdi files' thirteen columns, with
+`rsp_raw`, the belt as recorded, which sdi's breathing is reviewed on, and
+`ppg_raw`, which is never shown; the `rsp`, `ppg` and `sbp` texts are the
+real files'; the key has no DBP answers, because sdi doesn't review
+diastolic pressure; every other column and answer is as in version 8);
+older practice folders and keys can't be scored by this version, so make a
+new folder.
 
 1. **Lab staff make it once**, in a `practice` folder next to the Box
    `derivatives` folder (the form looks for it there):
@@ -1371,6 +1386,12 @@ version, so make a new folder.
 | RSP | 2 stretches where the belt stopped (flat); a held breath (flat); clipped breath tops (deep breaths cut flat at the run's maximum) | a sigh (one whole breath, twice as deep), shallow breathing (eases in and out) | flags the held breath, the clipping and one dead stretch, misses the other, falsely flags the shallow breathing |
 | EDA | electrode lift, motion spikes, stuck sensor (flat) | 5 real skin conductance responses | flags the lift and spikes, misses the flat stretch, falsely flags one SCR |
 | SBP / DBP | leading blank, recalibration (held flat), implausible spike, a no-reading blank, a 1.2-s gap, BP inside the PPG dropout | — | flags all but the spike; falsely flags 6 s of clean BP |
+
+DBP keeps its column and its machine check in the files, as in real ones,
+but from key version 9 nothing about it is scored: sdi's settings don't
+offer it, and a review that holds it is scored without it. `rsp_raw` is the
+same belt signal as `rsp` (nothing filters the practice belt), so the RSP
+cases and answers are the same on either row.
 
 The PPG looks like CareTaker's: an early and a main systolic hump, a
 dicrotic wave, the pipeline's 0.5-8 Hz band-pass, and a dropout drawn the
@@ -1446,7 +1467,7 @@ and `test_urglab_practice.py` item 1 keeps it byte-for-byte the same.
     - the EDA lift gets `floor`, with 2 s of guard each side;
     - `snr` and `ecg_unconfirmed` stay empty in a 180-s file.
 - **One key version per study:** `practice_certification.KEY_VERSIONS =
-  {"sdi": 8, "urglab": 4}`. sdi's key keeps its old shape (no `study`
+  {"sdi": 9, "urglab": 4}`. sdi's key keeps its old shape (no `study`
   field); urglab's has `"study": "urglab"` and `"subjects": {"990": ...,
   "991": ...}`.
 - **Scoring additions, used only by urglab's key:**
@@ -1555,7 +1576,9 @@ sidecar's `MachineQC`). Version 2 (2026-09-26) adds, per channel:
   `"complete"` channel, nothing marked in a stretch means "reviewed, clean",
   never "not reviewed". An entry without it (saved before 2026-09-26) covers
   the same whole file; it was added without a version change;
-- `value_range` (segment channels): the channel's real min/mean/max;
+- `value_range` (segment channels): the column's own min/mean/max with the
+  column's own unit (COR in mV, never the screen's µV; a `unit` of "µV"
+  marks a review saved before the fix of 2027-01, numbers in mV);
 - `seed` (segment channels started from the machine check): what the machine
   flagged, so RA-versus-machine agreement can be computed later, with the
   machine's reasons (`by_reason`) when the sidecar gives them (SBP/DBP from

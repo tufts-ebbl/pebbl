@@ -75,14 +75,14 @@ from box_sync import (
 )
 from channel_config import CHANNELS, empty_channels, no_data_message, present_channels, select_channels
 from physio_io import (
-    compute_channel_value_ranges,
-    format_channel_value_ranges,
+    channel_value_ranges,
     generate_synthetic_demo_two_runs,
     load_physio_tsv,
     read_sidecar,
     resolve_box_path_and_subject,
     resolve_subject_run_paths,
     sidecar_path_for,
+    value_ranges_log_text,
 )
 from processing_log import append_processing_log_entry
 from qrs_template import run_stage_a
@@ -723,13 +723,10 @@ def _run_session(args, real_box_path, info):
         # complementing the same info printed to the console in
         # run_stage_b() and stored numerically in the annotation JSON. See
         # channel_config.py's module docstring for why this is scoped to
-        # segment-mode channels. "µ" is written as "u": Excel opens a UTF-8
-        # CSV without a byte-order mark in the system code page, which shows
-        # "µS" as "ÂµS".
-        range_lines = format_channel_value_ranges(
-            compute_channel_value_ranges(target_df, active_channels), active_channels
-        )
-        value_ranges = "; ".join(range_lines).replace("µ", "u")
+        # segment-mode channels. The numbers are the ones the viewer showed,
+        # with its label ("µ" written as "u": physio_io.value_ranges_log_text).
+        _stored, shown_ranges = channel_value_ranges(target_df, active_channels, target_source.get("sidecar"))
+        value_ranges = value_ranges_log_text(shown_ranges, active_channels)
         append_processing_log_entry(real_box_path, args.subject, target_run, initials, step_text, notes,
                                     value_ranges=value_ranges, snapshot=not args.practice)
 

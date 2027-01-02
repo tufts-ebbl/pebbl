@@ -818,20 +818,63 @@ def compute_channel_value_ranges(df, channel_configs):
     return ranges
 
 
-def format_channel_value_ranges(ranges, channel_configs):
+def channel_value_ranges(df, channel_configs, meta=None):
     """
-    Formats compute_channel_value_ranges()'s output into one human-readable
+    Each segment-mode channel's range two ways, returned as (stored, shown),
+    each {ch_key: (min, mean, max, unit)}. A range's numbers and its unit
+    always come from the same source (HLU's plan of 2026-12-26: before it,
+    an EMG column in mV was saved and printed as mV numbers labelled "µV").
+
+    stored -- for the saved review: the column's own numbers
+      (compute_channel_value_ranges) with the column's own unit, the
+      sidecar's Units for the column the numbers came from, so RSP shown as
+      rsp_raw takes rsp_raw's. An EMG column in mV is stored in mV: the
+      files stay in mV (SHOWN_IN_MICROVOLTS). When the sidecar (meta) gives
+      that column no unit PEBBL knows, the viewer's label is used if the
+      viewer shows the column's own numbers, and "" (unknown) if it rescales
+      them. So "µV" is never stored: a saved range whose unit is "µV" was
+      written before this rule and its numbers are in the column's own unit.
+    shown -- for the text an RA reads (the opening text, the over-90%
+      warning) and the tracking log: the numbers as the viewer shows them,
+      the column's times MNE's display factor for the row's type, with the
+      viewer's label (an EMG column in mV: times 1000, "µV").
+    """
+    shown_as = {cfg["raw_of"]: key for key, cfg in channel_configs.items() if cfg.get("raw_of")}
+    stored, shown = {}, {}
+    for ch_key, (lo, mean, hi) in compute_channel_value_ranges(df, channel_configs).items():
+        column = shown_as.get(ch_key, ch_key)
+        mne_type = channel_configs.get(column, channel_configs[ch_key])["mne_type"]
+        label = mne.defaults.DEFAULTS["units"].get(mne_type, "")
+        factor = float(mne.defaults.DEFAULTS["scalings"].get(mne_type, 1.0))
+        entry = (meta or {}).get(column)
+        raw_unit = str(entry["Units"]).strip().lower() if isinstance(entry, dict) and entry.get("Units") else ""
+        unit = SIDECAR_UNIT_LABELS.get(raw_unit)
+        if unit is None:
+            unit = label if factor == 1.0 else ""
+        stored[ch_key] = (lo, mean, hi, unit)
+        shown[ch_key] = (lo * factor, mean * factor, hi * factor, label)
+    return stored, shown
+
+
+def format_channel_value_ranges(shown, channel_configs):
+    """
+    Formats channel_value_ranges()'s SHOWN ranges into one human-readable
     line per channel, e.g. "SBP: 62.10-131.40 mmHg (mean 94.64)" -- shared
     by both the Stage B startup console banner and the compact summary
-    appended to processing_log.csv's Notes field, so the two stay
-    consistent with each other.
+    written to processing_log.csv's Value_ranges column, so the two stay
+    consistent with each other and with the numbers on screen.
     """
-    lines = []
-    for ch_key, (lo, mean, hi) in ranges.items():
-        cfg = channel_configs[ch_key]
-        unit = mne.defaults.DEFAULTS["units"].get(cfg["mne_type"], "")
-        lines.append(f"{cfg['label']}: {lo:.2f}-{hi:.2f} {unit} (mean {mean:.2f})")
-    return lines
+    return [f"{channel_configs[ch_key]['label']}: {lo:.2f}-{hi:.2f} {unit} (mean {mean:.2f})"
+            for ch_key, (lo, mean, hi, unit) in shown.items()]
+
+
+def value_ranges_log_text(shown, channel_configs):
+    """
+    The tracking log's Value_ranges text: the shown ranges on one line. "µ"
+    is written as "u": Excel opens a UTF-8 CSV without a byte-order mark in
+    the system code page, which shows "µS" as "ÂµS".
+    """
+    return "; ".join(format_channel_value_ranges(shown, channel_configs)).replace("µ", "u")
 
 
 def generate_synthetic_demo_two_runs(duration_sec_each=90, sfreq=1000, heart_rate=70, seed=42):

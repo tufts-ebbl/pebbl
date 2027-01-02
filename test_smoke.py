@@ -35,6 +35,7 @@ from annotation_io import (
 from channel_config import CHANNELS
 from physio_io import (
     build_raw,
+    channel_value_ranges,
     compute_channel_value_ranges,
     compute_scalings,
     format_channel_value_ranges,
@@ -571,7 +572,7 @@ def main():
     assert lo == df["eda"].min() and hi == df["eda"].max() and abs(mean - df["eda"].mean()) < 1e-9, (
         f"eda's computed range doesn't match its actual data: got ({lo}, {mean}, {hi})"
     )
-    lines = format_channel_value_ranges(ranges, CHANNELS)
+    lines = format_channel_value_ranges(channel_value_ranges(df, CHANNELS)[1], CHANNELS)
     assert len(lines) == 4 and all("RSP" in l or "EDA" in l or "EMG_Corrugator" in l or "EMG_Zygomatic" in l
                                    for l in lines)
     print(f"   OK: {lines}")

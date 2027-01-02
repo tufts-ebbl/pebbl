@@ -50,8 +50,8 @@ from reconcile import build_reconciliation_raw, export_reconciled, save_reconcil
 session_summary_gui.show_session_summary = session_summary_gui.headless_decision(finished=True)
 
 # sub-001 run 1 from the lab's local test data (see testdata.py): the copy in
-# test_input/run8/ (the folder name is historical; since 2026-12-24 the file
-# from the sdi rewrite, physioProcess b4df9a9). test_provenance.py checks its
+# test_input/run8/ (the folder name is historical; since 2027-01-01 the file
+# from the sdi re-make, physioProcess 3b1ca62). test_provenance.py checks its
 # ecg, ppg and ppg_peaks hashes against the published vectors; the
 # version-dependent assertions here check which kind of sidecar they got.
 SUB001 = testdata.path("sub-001_ses-run1_task-sdi_physio.tsv.gz")
